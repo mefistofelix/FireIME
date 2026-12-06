@@ -61,6 +61,15 @@ object Prefs {
     var gyroMouse: Boolean
         get() = p.getBoolean("gyro_mouse", false)
         set(v) = p.edit().putBoolean("gyro_mouse", v).apply()
+    /** Optional native engine started over ADB (rumble, Wi-Fi input). Off: nothing to enable on the TV. */
+    var adbEngine: Boolean
+        get() = p.getBoolean("adb_engine", false)
+        set(v) = p.edit().putBoolean("adb_engine", v).apply()
+    /** Bluetooth addresses of TVs that connected to us as HID host. */
+    val btHosts: Set<String> get() = p.getStringSet("bt_hosts", emptySet())!!
+    fun addBtHost(addr: String) {
+        if (addr !in btHosts) p.edit().putStringSet("bt_hosts", btHosts + addr).apply()
+    }
 }
 
 object Haptics {

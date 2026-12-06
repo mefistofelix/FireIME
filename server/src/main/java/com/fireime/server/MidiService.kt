@@ -13,15 +13,19 @@ import java.net.InetSocketAddress
  */
 class MidiService : MidiDeviceService() {
     @Volatile private var socket: DatagramSocket? = null
+    private lateinit var responder: Daemon.Responder
 
     override fun onCreate() {
         super.onCreate()
+        // While a MIDI app has us open, phones must be able to find this TV and send notes
+        // directly (no native engine / ADB needed for MIDI).
+        responder = Daemon.Responder(this).also { it.start() }
         Thread({
             try {
                 DatagramSocket(null).use { s ->
                     socket = s
                     s.reuseAddress = true
-                    s.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 41238))
+                    s.bind(InetSocketAddress(41238)) // loopback from the daemon + phones on the LAN
                     val buf = ByteArray(256)
                     while (true) {
                         val p = DatagramPacket(buf, buf.size)
@@ -37,6 +41,7 @@ class MidiService : MidiDeviceService() {
 
     override fun onDestroy() {
         try { socket?.close() } catch (_: Exception) {}
+        responder.stop()
         super.onDestroy()
     }
 

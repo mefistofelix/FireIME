@@ -72,17 +72,31 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         Conn.startBleScan()
+        Conn.startBt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (!Conn.hasBlePermission()) {
-            val perms = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-            permLauncher.launch(perms)
-        }
+        val perms = if (Build.VERSION.SDK_INT >= 31) arrayOf(
+            Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE,
+        ) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (perms.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) permLauncher.launch(perms)
         setContent { MaterialTheme(colorScheme = AppColors) { Home() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Conn.startBt() // Bluetooth may have been turned on / a TV paired meanwhile
+    }
+
+    /** Makes the phone visible so the TV can pair it from its Bluetooth settings. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun pairNewTv() {
+        val a = BtHid.adapter() ?: return
+        if (!a.isEnabled) { startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)); return }
+        startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+            .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300))
     }
 
     private fun open(cls: Class<*>) = startActivity(Intent(this, cls))
@@ -104,17 +118,47 @@ class MainActivity : ComponentActivity() {
 
             Section("Fire TV trovate")
             if (servers.isEmpty()) {
-                Text("Cerco Fire TV via Wi-Fi e Bluetooth…\nSulla TV deve essere installata l'app FireIME Server.",
+                Text("Nessuna Fire TV ancora associata. Associala una volta via Bluetooth qui sotto.",
                     color = TextDim, fontSize = 14.sp)
             }
             for (s in servers.values.sortedBy { it.name }) {
                 ServerCard(s, conns[s.sid], s.sid == active, now)
             }
 
+            val btStatus by BtHid.status.collectAsState()
+            val btHost by BtHid.host.collectAsState()
+            var showPair by remember { mutableStateOf(false) }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
+                    .clickable { showPair = true; try { pairNewTv() } catch (_: Exception) {} }.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Filled.Bluetooth, null, tint = Accent, modifier = Modifier.size(24.dp))
+                    Text("Associa una Fire TV via Bluetooth", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    when {
+                        btHost != null -> "Collegato come controller Bluetooth."
+                        btStatus.isNotEmpty() && btStatus != "Pronto" -> btStatus
+                        else -> "Solo la prima volta. Nessuna app o impostazione sviluppatore richiesta sulla TV."
+                    },
+                    color = TextDim, fontSize = 13.sp,
+                )
+                if (showPair) Text(
+                    "1. Consenti al telefono di essere visibile.\n" +
+                        "2. Sulla TV: Impostazioni → Controller e dispositivi Bluetooth → Altri dispositivi Bluetooth → " +
+                        "Aggiungi dispositivi Bluetooth.\n" +
+                        "3. Scegli «${BtHid.phoneName()}» e conferma il codice su TV e telefono.\n" +
+                        "Fatto: da allora il telefono si ricollega da solo.",
+                    color = Color.White, fontSize = 13.sp,
+                )
+            }
+
             val helper by Conn.helperStatus.collectAsState()
             val ac = active?.let { conns[it] }
             val msg = active?.let { helper[it] }
-            if (msg != null && ac?.state != LinkState.CONNECTED) {
+            if (Prefs.adbEngine && msg != null && ac?.state != LinkState.CONNECTED) {
                 Text("⚠ $msg", color = Color(0xFFFFCC00), fontSize = 13.sp,
                     modifier = Modifier.clickable { active?.let { Conn.maybeStartHelper(it, force = true) } })
             }
@@ -145,6 +189,10 @@ class MainActivity : ComponentActivity() {
             var speed by remember { mutableStateOf(Prefs.mouseSpeed) }
             Text("Velocità mouse: ${"%.1f".format(speed)}", color = Color.White, fontSize = 14.sp)
             Slider(value = speed, onValueChange = { speed = it; Prefs.mouseSpeed = it }, valueRange = 0.5f..4f)
+            var adb by remember { mutableStateOf(Prefs.adbEngine) }
+            SettingSwitch("Motore avanzato via Wi-Fi (richiede Debug ADB sulla TV; aggiunge rumble)", adb) {
+                adb = it; Prefs.adbEngine = it
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -157,7 +205,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ServerCard(s: ServerInfo, c: Connection?, isActive: Boolean, now: Long) {
         val wifi = s.wifiOnline(now)
-        val ble = s.bleOnline(now)
+        val ble = s.bleOnline(now) || s.bt != null
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
                 .border(2.dp, if (isActive && c != null) Accent else Color.Transparent, RoundedCornerShape(14.dp))

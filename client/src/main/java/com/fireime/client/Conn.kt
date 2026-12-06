@@ -40,6 +40,8 @@ data class ServerInfo(
     val ip: String? = null,
     val port: Int = Proto.INPUT_PORT,
     val ble: BluetoothDevice? = null,
+    /** Paired TV usable as Bluetooth HID host (no app/ADB needed on the TV). */
+    val bt: BluetoothDevice? = null,
     /** Last reply from the native daemon (input engine running). */
     val daemonSeen: Long = 0,
     val daemonVersion: Int = 0,
@@ -102,7 +104,67 @@ object Conn : LinkListener {
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
+        BtHid.init(app)
+        BtHid.onChange = { main.post { onBtChange() } }
+        startBt()
         tickHandler.post(ticker)
+    }
+
+    /** Registers the phone as Bluetooth controller and lists the paired TVs. */
+    fun startBt() {
+        BtHid.start()
+        main.post { onBtChange() }
+    }
+
+    /** Same FNV-1a 48-bit id as the TV side (from the TV name), so Wi-Fi and Bluetooth entries merge. */
+    fun sidOf(name: String): String {
+        var h = 1469598103934665603uL
+        for (b in name.toByteArray(Charsets.UTF_8)) { h = h xor (b.toULong() and 0xFFu); h *= 1099511628211uL }
+        return "%012x".format((h and 0xFFFFFFFFFFFFuL).toLong())
+    }
+
+    private fun btSid(d: BluetoothDevice): String =
+        servers.value.values.firstOrNull { it.bt?.address == d.address }?.sid
+            ?: sidOf(try { d.name } catch (_: SecurityException) { null } ?: d.address)
+
+    private fun onBtChange() {
+        for (d in BtHid.bondedTvs()) {
+            val sid = btSid(d)
+            val name = try { d.name } catch (_: SecurityException) { null } ?: "Fire TV"
+            upsert(sid) { it.copy(name = if (it.ip != null) it.name else name, bt = d) }
+        }
+        val host = BtHid.host.value
+        if (host != null) {
+            val sid = btSid(host)
+            if (servers.value[sid]?.bt == null) {
+                val name = try { host.name } catch (_: SecurityException) { null } ?: "Fire TV"
+                upsert(sid) { it.copy(name = if (it.ip != null) it.name else name, bt = host) }
+            }
+            // The TV connected to us (e.g. just paired from its settings): make it the active one.
+            wanted.add(sid)
+            if (active.value == null || connections.value[active.value]?.state != LinkState.CONNECTED) {
+                active.value = sid; Prefs.lastServer = sid
+            }
+        }
+        for (sid in servers.value.keys) recompute(sid)
+    }
+
+    private val players = ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    private fun btConnected(sid: String): Boolean {
+        val h = BtHid.host.value ?: return false
+        return servers.value[sid]?.bt?.address == h.address
+    }
+
+    private fun recompute(sid: String) {
+        val l = links[sid]
+        val c = when {
+            l?.connected == true -> players[sid].let { Connection(sid, LinkState.CONNECTED, l.transport, it?.first ?: 0, it?.second ?: 0) }
+            btConnected(sid) -> Connection(sid, LinkState.CONNECTED, "Bluetooth")
+            sid in wanted -> Connection(sid, LinkState.CONNECTING, if (servers.value[sid]?.bt != null) "Bluetooth" else l?.transport ?: "Wi-Fi")
+            else -> null
+        }
+        connections.update { if (c == null) it - sid else it + (sid to c) }
     }
 
     private val ticker = object : Runnable {
@@ -110,7 +172,7 @@ object Conn : LinkListener {
             val now = System.currentTimeMillis()
             for (l in links.values) { l.tick(now); l.ping(now) }
             // Engine down (e.g. TV rebooted) and we know where the TV is: start it again.
-            for (sid in wanted) {
+            if (Prefs.adbEngine) for (sid in wanted) {
                 val l = links[sid] ?: continue
                 val s = servers.value[sid] ?: continue
                 if (!l.connected && l is UdpClientLink && !s.daemonOnline(now)) maybeStartHelper(sid)
@@ -125,8 +187,17 @@ object Conn : LinkListener {
     private var lastGamepad: Msg.Gamepad? = null
 
     fun send(msg: Msg) {
-        val sid = active.value ?: return
-        val l = links[sid] ?: return
+        val sid = active.value
+        val l = sid?.let { links[it] }
+        if (l == null || !l.connected) {
+            // No native engine: keys/mouse/pad go as Bluetooth HID, MIDI straight to the TV app.
+            if (msg is Msg.Midi) {
+                val ip = sid?.let { servers.value[it]?.ip } ?: return
+                MidiDirect.send(ip, msg.data)
+                if (msg.data.isNotEmpty() && (msg.data[0].toInt() and 0xF0) == 0x80) MidiDirect.send(ip, msg.data)
+            } else BtHid.send(msg)
+            return
+        }
         l.send(msg)
         // Releases are critical (a lost one = stuck key): send them twice, they are idempotent.
         val release = when (msg) {
@@ -149,16 +220,22 @@ object Conn : LinkListener {
         Prefs.lastServer = sid
         openLink(sid)
         val s = servers.value[sid]
-        if (s != null && !s.daemonOnline() && s.ip != null) maybeStartHelper(sid, force = true)
+        s?.bt?.let { BtHid.connect(it) }
+        if (Prefs.adbEngine && s != null && !s.daemonOnline() && s.ip != null) maybeStartHelper(sid, force = true)
+        recompute(sid)
     }
 
     fun select(sid: String) {
-        if (connections.value[sid] != null) { active.value = sid; Prefs.lastServer = sid; rttMs.value = -1 }
+        if (connections.value[sid] != null) {
+            active.value = sid; Prefs.lastServer = sid; rttMs.value = -1
+            servers.value[sid]?.bt?.let { BtHid.connect(it) }
+        }
     }
 
     fun disconnect(sid: String) {
         wanted.remove(sid)
         links.remove(sid)?.close()
+        if (btConnected(sid)) BtHid.disconnect()
         connections.update { it - sid }
         if (active.value == sid) active.value = connections.value.keys.firstOrNull()
     }
@@ -174,21 +251,17 @@ object Conn : LinkListener {
             else -> return
         }
         links[sid] = link
-        connections.update { it + (sid to Connection(sid, LinkState.CONNECTING, link.transport)) }
         link.start()
     }
 
     override fun onConnected(link: ClientLink) {
         helperStatus.update { it - link.sid }
-        connections.update {
-            val old = it[link.sid]
-            it + (link.sid to Connection(link.sid, LinkState.CONNECTED, link.transport, old?.player ?: 0, old?.features ?: 0))
-        }
+        main.post { recompute(link.sid) }
     }
 
     override fun onLost(link: ClientLink) {
         if (links[link.sid] !== link) return
-        connections.update { it + (link.sid to Connection(link.sid, LinkState.CONNECTING, link.transport)) }
+        main.post { recompute(link.sid) }
         // Wi-Fi gone but BLE visible (or vice versa): switch transport.
         val s = servers.value[link.sid] ?: return
         val better = (link is UdpClientLink && !s.wifiOnline() && s.bleOnline()) || (link is BleClientLink && s.wifiOnline())
@@ -198,7 +271,8 @@ object Conn : LinkListener {
     override fun onMessage(link: ClientLink, msg: Msg) {
         when (msg) {
             is Msg.Welcome -> {
-                connections.update { it + (link.sid to Connection(link.sid, LinkState.CONNECTED, link.transport, msg.player, msg.features)) }
+                players[link.sid] = msg.player to msg.features
+                main.post { recompute(link.sid) }
                 if (msg.serverName.isNotEmpty()) servers.update { m -> m[link.sid]?.let { m + (link.sid to it.copy(name = msg.serverName)) } ?: m }
                 saveKnown()
             }

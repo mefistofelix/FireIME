@@ -36,7 +36,9 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "Apri l'app FireIME sul telefono (stessa rete Wi-Fi): trova questa TV e attiva tutto da sola."
+            text = "Il telefono funziona come controller Bluetooth: associalo una volta da Impostazioni → " +
+                "Controller e dispositivi Bluetooth → Altri dispositivi Bluetooth. La tastiera MIDI arriva via Wi-Fi " +
+                "come dispositivo \"FireIME Wireless MIDI\"."
             textSize = 18f
             setTextColor(Color.LTGRAY)
             setPadding(0, 8, 0, 20)
@@ -50,10 +52,8 @@ class MainActivity : Activity() {
         }
         root.addView(bleButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(TextView(this).apply {
-            text = "Prima volta: quando il telefono si collega la TV chiede \"Consentire il debug USB?\" → spunta " +
-                "\"Consenti sempre\" e premi OK. Serve \"Debug ADB\" attivo in Impostazioni → La mia Fire TV → " +
-                "Opzioni sviluppatore. Sulla TV non resta nessuna app in background: il lavoro lo fa un piccolo " +
-                "processo nativo (circa 1 MB) che il telefono riavvia da solo dopo un riavvio della TV."
+            text = "Opzionale: il \"Motore avanzato\" (attivabile nell'app del telefono) usa il Debug ADB per " +
+                "aggiungere rumble e input via Wi-Fi. Non è necessario per usare FireIME."
             textSize = 15f
             setTextColor(Color.GRAY)
             setPadding(0, 24, 0, 0)
@@ -93,7 +93,7 @@ class MainActivity : Activity() {
         status.text = buildString {
             appendLine("Nome:          ${Daemon.deviceName(this@MainActivity)}")
             appendLine("Indirizzo:      $ips")
-            appendLine("Motore input: " + if (st != null) "attivo (fireimed v${st.optInt("dv")})" else "non avviato — si attiva quando un telefono si collega")
+            appendLine("Motore input: " + if (st != null) "attivo (fireimed v${st.optInt("dv")})" else "non attivo (opzionale)")
             append("Bluetooth:      " + (ble?.status ?: "spento"))
         }
         val arr = st?.optJSONArray("players")
@@ -103,6 +103,7 @@ class MainActivity : Activity() {
                 "P${p.optInt("slot")}  ${p.optString("name")}  —  ${p.optString("via")}" +
                     if (p.optBoolean("on")) "  ● collegato" else "  ○ inattivo"
             }
-        bleButton.text = if (BleService.enabled(this)) "Bluetooth: ATTIVO (tocca per spegnere)" else "Bluetooth: spento (tocca per attivare)"
+        bleButton.text = if (BleService.enabled(this)) "Ponte BLE per motore avanzato: ATTIVO (tocca per spegnere)"
+            else "Ponte BLE per motore avanzato: spento (tocca per attivare)"
     }
 }
