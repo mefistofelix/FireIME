@@ -40,7 +40,7 @@ object Daemon {
             DatagramSocket().use { s ->
                 s.soTimeout = 300
                 val q = "FIREIME?".toByteArray()
-                s.send(DatagramPacket(q, q.size, InetAddress.getLoopbackAddress(), DISCOVERY_PORT))
+                s.send(DatagramPacket(q, q.size, InetAddress.getByName("127.0.0.1"), DISCOVERY_PORT))
                 val buf = ByteArray(2048)
                 val p = DatagramPacket(buf, buf.size)
                 s.receive(p)

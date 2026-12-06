@@ -132,7 +132,7 @@ class BleServer(private val ctx: Context) {
     /** One BLE phone <-> one loopback UDP socket to the daemon. */
     private inner class Link(private val device: BluetoothDevice) {
         private val socket = DatagramSocket()
-        private val daemon = InetAddress.getLoopbackAddress()
+        private val daemon = InetAddress.getByName("127.0.0.1")
         @Volatile private var open = true
 
         init {

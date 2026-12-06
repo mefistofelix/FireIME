@@ -21,7 +21,7 @@ class MidiService : MidiDeviceService() {
                 DatagramSocket(null).use { s ->
                     socket = s
                     s.reuseAddress = true
-                    s.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 41238))
+                    s.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 41238))
                     val buf = ByteArray(256)
                     while (true) {
                         val p = DatagramPacket(buf, buf.size)
