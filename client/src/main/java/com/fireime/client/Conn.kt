@@ -159,6 +159,8 @@ object Conn : LinkListener {
                 connections.update { it + (link.sid to Connection(link.sid, LinkState.CONNECTED, link.transport, msg.player, msg.features)) }
                 servers.update { m -> m[link.sid]?.let { m + (link.sid to it.copy(name = msg.serverName)) } ?: m }
                 saveKnown()
+                if (msg.features and Proto.F_HID == 0) maybeStartHelper(link.sid)
+                else helperStatus.update { it - link.sid }
             }
             is Msg.Rumble -> if (active.value == link.sid) main.post { Haptics.rumble(msg.strong, msg.weak) }
             else -> {}
@@ -176,6 +178,40 @@ object Conn : LinkListener {
         } else {
             connections.update { it - sid }
         }
+    }
+
+    // ---------------------------------------------------------------- helper bootstrap
+
+    /** Per-server message about starting the TV's virtual-input helper (absent = nothing to say). */
+    val helperStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val helperAttempt = ConcurrentHashMap<String, Long>()
+
+    fun maybeStartHelper(sid: String, force: Boolean = false) {
+        val ip = servers.value[sid]?.ip ?: run {
+            helperStatus.update { it + (sid to "Input virtuale non attivo: collegati alla stessa rete Wi-Fi della TV per attivarlo.") }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val last = helperAttempt[sid] ?: 0L
+        if (!force && now - last < 20_000) return
+        helperAttempt[sid] = now
+        helperStatus.update {
+            it + (sid to "Attivo l'input virtuale sulla TV… Se sulla TV compare \"Consentire il debug USB?\", " +
+                "spunta \"Consenti sempre\" e premi OK.")
+        }
+        Thread({
+            val r = AdbBootstrap.launch(ctx, ip)
+            r.onFailure { e ->
+                helperAttempt[sid] = System.currentTimeMillis()
+                helperStatus.update {
+                    it + (sid to "Impossibile attivare l'input virtuale (${e.message ?: e.javaClass.simpleName}). " +
+                        "Sulla TV attiva Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB, poi tocca qui per riprovare.")
+                }
+            }
+            r.onSuccess {
+                helperStatus.update { it + (sid to "Input virtuale avviato, in attesa della TV…") }
+            }
+        }, "adb-bootstrap").apply { isDaemon = true }.start()
     }
 
     // ---------------------------------------------------------------- discovery

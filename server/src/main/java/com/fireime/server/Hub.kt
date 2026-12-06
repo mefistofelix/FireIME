@@ -57,7 +57,8 @@ object Hub {
         serverId = prefs.getString("server_id", null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString("server_id", it).apply()
         }
-        bridge = HidBridge(appCtx, ::onHidOutput)
+        bridge = HidBridge(::onHidOutput, ::onHidAvailable)
+        bridge.startWatching()
         Thread({ janitor() }, "hub-janitor").apply { isDaemon = true }.start()
     }
 
@@ -86,8 +87,13 @@ object Hub {
         p.lastSeen = System.currentTimeMillis()
         Log.i(TAG, "hello ${p.name} slot ${p.slot} via ${link.transport} ${link.address}")
         link.send(Msg.Welcome(serverName, p.slot, features))
-        if (!bridge.connected) Thread { bridge.ensure() }.start()
         return p
+    }
+
+    /** The helper (re)appeared: tell every phone, so they stop trying to start it. */
+    private fun onHidAvailable() {
+        Log.i(TAG, "HID helper available")
+        for (p in players.values) for (l in p.links) l.send(Msg.Welcome(serverName, p.slot, features))
     }
 
     fun onLinkClosed(link: Link, p: Player?) {

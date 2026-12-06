@@ -6,8 +6,6 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -46,14 +44,14 @@ class MainActivity : Activity() {
         players = TextView(this).apply { textSize = 18f; setTextColor(Color.rgb(150, 230, 150)); setPadding(0, 24, 0, 24) }
         root.addView(players)
 
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.START }
-        buttons.addView(Button(this).apply {
-            text = "Riavvia input virtuale"
-            setOnClickListener { Thread { Hub.bridge.ensure() }.start() }
+        root.addView(TextView(this).apply {
+            text = "Prima volta: quando un telefono si collega, la TV chiede \"Consentire il debug USB?\". " +
+                "Spunta \"Consenti sempre da questo computer\" e premi OK: serve a creare joypad, mouse e tastiera " +
+                "virtuali. Richiede \"Debug ADB\" attivo in Impostazioni → La mia Fire TV → Opzioni sviluppatore."
+            textSize = 16f
+            setTextColor(Color.GRAY)
         })
-        root.addView(buttons)
         setContentView(ScrollView(this).apply { addView(root) })
-        buttons.getChildAt(0).requestFocus()
     }
 
     override fun onResume() {

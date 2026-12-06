@@ -49,7 +49,6 @@ class HubService : Service() {
         running = true
         net.start()
         ble = BleServer(this).also { it.start() }
-        Thread({ Hub.bridge.ensure() }, "hid-bootstrap").start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY

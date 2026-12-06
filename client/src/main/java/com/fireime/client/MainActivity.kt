@@ -112,10 +112,12 @@ class MainActivity : ComponentActivity() {
                 ServerCard(s, conns[s.sid], s.sid == active, now)
             }
 
+            val helper by Conn.helperStatus.collectAsState()
             val ac = active?.let { conns[it] }
-            if (ac != null && ac.state == LinkState.CONNECTED && ac.features and Proto.F_HID == 0) {
-                Text("⚠ Sulla TV l'input virtuale non è attivo: apri FireIME Server sulla TV e accetta la richiesta di debug.",
-                    color = Color(0xFFFFCC00), fontSize = 13.sp)
+            val msg = active?.let { helper[it] }
+            if (ac != null && ac.state == LinkState.CONNECTED && ac.features and Proto.F_HID == 0 && msg != null) {
+                Text("⚠ $msg", color = Color(0xFFFFCC00), fontSize = 13.sp,
+                    modifier = Modifier.clickable { active?.let { Conn.maybeStartHelper(it, force = true) } })
             }
 
             Section("Modalità")

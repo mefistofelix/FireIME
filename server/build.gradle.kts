@@ -54,6 +54,5 @@ android {
 
 dependencies {
     implementation(project(":protocol"))
-    implementation("dev.mobile:dadb:1.2.10")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
