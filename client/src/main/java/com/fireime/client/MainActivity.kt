@@ -67,7 +67,6 @@ import com.fireime.client.modes.MouseActivity
 import com.fireime.client.modes.Panel
 import com.fireime.client.modes.PanelHi
 import com.fireime.client.modes.TextDim
-import com.fireime.protocol.Proto
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -115,7 +114,7 @@ class MainActivity : ComponentActivity() {
             val helper by Conn.helperStatus.collectAsState()
             val ac = active?.let { conns[it] }
             val msg = active?.let { helper[it] }
-            if (ac != null && ac.state == LinkState.CONNECTED && ac.features and Proto.F_HID == 0 && msg != null) {
+            if (msg != null && ac?.state != LinkState.CONNECTED) {
                 Text("⚠ $msg", color = Color(0xFFFFCC00), fontSize = 13.sp,
                     modifier = Modifier.clickable { active?.let { Conn.maybeStartHelper(it, force = true) } })
             }

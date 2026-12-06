@@ -2,32 +2,41 @@ package com.fireime.server
 
 import android.media.midi.MidiDeviceService
 import android.media.midi.MidiReceiver
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 
 /**
- * Virtual MIDI device "FireIME Wireless MIDI": notes played on the phones' pad grids
- * come out of its output port, visible to every MIDI app on the Fire TV.
+ * Virtual MIDI device "FireIME Wireless MIDI". Android starts it only when a MIDI app opens
+ * the device; while alive it receives the phones' notes from the daemon (loopback UDP).
  */
 class MidiService : MidiDeviceService() {
-    companion object {
-        @Volatile private var instance: MidiService? = null
-
-        fun send(data: ByteArray) {
-            val receivers = instance?.outputPortReceivers ?: return
-            if (receivers.isEmpty()) return
-            try {
-                receivers[0].send(data, 0, data.size, System.nanoTime())
-            } catch (_: Exception) {
-            }
-        }
-    }
+    @Volatile private var socket: DatagramSocket? = null
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
+        Thread({
+            try {
+                DatagramSocket(null).use { s ->
+                    socket = s
+                    s.reuseAddress = true
+                    s.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 41238))
+                    val buf = ByteArray(256)
+                    while (true) {
+                        val p = DatagramPacket(buf, buf.size)
+                        s.receive(p)
+                        val receivers = outputPortReceivers
+                        if (receivers.isNotEmpty()) receivers[0].send(p.data, 0, p.length, System.nanoTime())
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }, "midi-in").apply { isDaemon = true }.start()
     }
 
     override fun onDestroy() {
-        instance = null
+        try { socket?.close() } catch (_: Exception) {}
         super.onDestroy()
     }
 

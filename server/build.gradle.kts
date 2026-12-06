@@ -49,10 +49,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**") } }
+    packaging {
+        resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**") }
+        // fireimed is an executable shipped as lib*.so: it must be extracted to disk to be run.
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
     implementation(project(":protocol"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

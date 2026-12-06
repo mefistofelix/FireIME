@@ -1,9 +1,13 @@
 package com.fireime.client.modes
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -69,9 +73,25 @@ val AppColors = darkColorScheme(primary = Accent, background = Bg, surface = Pan
 abstract class ModeActivity : ComponentActivity() {
     abstract val mode: String
 
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    override fun onResume() {
+        super.onResume()
+        // Keeps the Wi-Fi radio out of power save: avoids 50-200 ms bursts of added latency.
+        if (wifiLock == null) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifiLock = wm.createWifiLock(mode, "fireime:input").apply { setReferenceCounted(false) }
+        }
+        try { wifiLock?.acquire() } catch (_: Exception) {}
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Deliver touch events as soon as they arrive instead of batching them per frame.
+        if (Build.VERSION.SDK_INT >= 30) window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -90,6 +110,7 @@ abstract class ModeActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         releaseAll()
+        try { wifiLock?.release() } catch (_: Exception) {}
     }
 
     /** Called when leaving the screen: nothing must stay pressed on the TV. */
@@ -109,6 +130,7 @@ abstract class ModeActivity : ComponentActivity() {
     private fun TopBar() {
         val conns by Conn.connections.collectAsState()
         val activeSid by Conn.active.collectAsState()
+        val rtt by Conn.rttMs.collectAsState()
         var menu by remember { mutableStateOf(false) }
         val c = activeSid?.let { conns[it] }
         Row(
@@ -126,7 +148,8 @@ abstract class ModeActivity : ComponentActivity() {
                     val dot = when (c?.state) { LinkState.CONNECTED -> Color(0xFF4CD964); LinkState.CONNECTING -> Color(0xFFFFCC00); null -> Color(0xFFFF3B30) }
                     Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
                     Text(
-                        "  " + (if (c == null) "Nessuna TV" else "${Conn.serverName(activeSid)} · P${c.player} · ${c.transport}"),
+                        "  " + (if (c == null) "Nessuna TV" else "${Conn.serverName(activeSid)} · P${c.player} · ${c.transport}" +
+                            if (rtt >= 0 && c.state == LinkState.CONNECTED) " · ${rtt} ms" else ""),
                         color = Color.White, fontSize = 12.sp, maxLines = 1,
                     )
                 }

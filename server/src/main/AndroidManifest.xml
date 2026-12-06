@@ -20,6 +20,7 @@
 
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:banner="@drawable/banner"
         android:icon="@drawable/ic_launcher"
         android:label="FireIME Server"
@@ -36,7 +37,7 @@
         </activity>
 
         <service
-            android:name=".HubService"
+            android:name=".BleService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 

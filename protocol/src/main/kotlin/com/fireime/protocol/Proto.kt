@@ -14,9 +14,15 @@ import java.nio.ByteOrder
  * GATT write / notification carries exactly one message.
  */
 object Proto {
-    const val VERSION = 1
-    const val TCP_PORT = 41235
+    const val VERSION = 2
+    /** UDP input port of the native daemon. */
+    const val INPUT_PORT = 41235
+    /** Discovery answered by the daemon (hid=true). */
     const val UDP_PORT = 41234
+    /** Discovery answered by the TV app while the daemon is not running (hid=false). */
+    const val APP_DISCOVERY_PORT = 41233
+    /** Minimum daemon version this client expects; older daemons get restarted. */
+    const val DAEMON_VERSION = 2
 
     const val DISCOVERY_QUERY = "FIREIME?"
     const val DISCOVERY_REPLY = "FIREIME!"
@@ -45,6 +51,32 @@ object Proto {
     const val F_MIDI = 2
 
     const val MAX_MESSAGE = 512
+}
+
+/**
+ * Datagram framing (UDP and BLE): 'F', version, seq u16 LE, session token u32 LE, message.
+ * The daemon drops duplicated / reordered packets using seq; the token (from Welcome)
+ * identifies the phone without any per-packet string.
+ */
+object Packet {
+    const val HEADER = 8
+
+    fun build(seq: Int, token: Int, msg: Msg): ByteArray {
+        val m = msg.encode()
+        val p = ByteArray(HEADER + m.size)
+        p[0] = 'F'.code.toByte(); p[1] = Proto.VERSION.toByte()
+        p[2] = seq.toByte(); p[3] = (seq shr 8).toByte()
+        p[4] = token.toByte(); p[5] = (token shr 8).toByte(); p[6] = (token shr 16).toByte(); p[7] = (token shr 24).toByte()
+        System.arraycopy(m, 0, p, HEADER, m.size)
+        return p
+    }
+
+    fun valid(b: ByteArray, len: Int) = len > HEADER && b[0] == 'F'.code.toByte() && b[1] == Proto.VERSION.toByte()
+
+    fun token(b: ByteArray): Int =
+        (b[4].toInt() and 0xFF) or ((b[5].toInt() and 0xFF) shl 8) or ((b[6].toInt() and 0xFF) shl 16) or ((b[7].toInt() and 0xFF) shl 24)
+
+    fun message(b: ByteArray, len: Int): Msg? = Msg.decode(b.copyOfRange(HEADER, len))
 }
 
 /** Logical gamepad buttons (bit indexes in [Msg.Gamepad.buttons]). */
@@ -146,7 +178,10 @@ sealed class Msg {
             val b = ByteBuffer.wrap(data, 0, len).order(ByteOrder.LITTLE_ENDIAN)
             when (b.get().toInt() and 0xFF) {
                 Proto.T_HELLO -> { val v = b.get().toInt() and 0xFF; Hello(getStr(b), getStr(b), v) }
-                Proto.T_WELCOME -> { val p = b.get().toInt(); val f = b.get().toInt() and 0xFF; Welcome(getStr(b), p, f) }
+                Proto.T_WELCOME -> {
+                    val p = b.get().toInt() and 0xFF; val f = b.get().toInt() and 0xFF
+                    Welcome(if (b.hasRemaining()) getStr(b) else "", p, f)
+                }
                 Proto.T_GAMEPAD -> Gamepad(
                     b.int, b.short.toInt(), b.short.toInt(), b.short.toInt(), b.short.toInt(),
                     b.short.toInt(), b.short.toInt(),

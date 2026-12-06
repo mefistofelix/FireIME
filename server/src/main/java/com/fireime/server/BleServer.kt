@@ -17,16 +17,17 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
-import com.fireime.protocol.Msg
 import com.fireime.protocol.Proto
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 
 /**
- * Bluetooth LE transport: the Fire TV advertises a GATT service, phones connect to it
- * directly – no pairing/bonding required.
+ * Bluetooth LE transport. Phones connect to a GATT service (no pairing) and write the very
+ * same packets they would send over Wi-Fi; each BLE phone gets a loopback UDP socket to the
+ * native daemon, which answers (welcome, rumble) on that socket.
  */
 @SuppressLint("MissingPermission")
 class BleServer(private val ctx: Context) {
@@ -36,88 +37,71 @@ class BleServer(private val ctx: Context) {
     private val txUuid = UUID.fromString(Proto.BLE_TX)
     private val cccdUuid = UUID.fromString(Proto.BLE_CCCD)
 
+    @Volatile var status = "spento"; private set
     private var gatt: BluetoothGattServer? = null
     private lateinit var tx: BluetoothGattCharacteristic
-    private val links = ConcurrentHashMap<String, BleLink>()
+    private val links = ConcurrentHashMap<String, Link>()
 
     private val advCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            Hub.bleStatus = "attivo, visibile come \"${adapterName()}\""
-        }
-        override fun onStartFailure(errorCode: Int) {
-            Hub.bleStatus = "advertising fallito (codice $errorCode)"
-        }
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) { status = "attivo" }
+        override fun onStartFailure(errorCode: Int) { status = "advertising fallito ($errorCode)" }
     }
 
-    private fun adapterName(): String = try {
-        (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.name ?: "?"
-    } catch (e: SecurityException) { "?" }
-
-    fun start() {
+    fun start(sid: String) {
         try {
             val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             val adapter = manager?.adapter
-            if (adapter == null || !adapter.isEnabled) { Hub.bleStatus = "Bluetooth spento o assente"; return }
-            val advertiser = adapter.bluetoothLeAdvertiser
-            if (advertiser == null) { Hub.bleStatus = "questo dispositivo non supporta l'advertising BLE"; return }
-
-            val server = manager.openGattServer(ctx, callback) ?: run { Hub.bleStatus = "GATT server non disponibile"; return }
+            if (adapter == null || !adapter.isEnabled) { status = "Bluetooth spento o assente"; return }
+            val advertiser = adapter.bluetoothLeAdvertiser ?: run { status = "advertising BLE non supportato"; return }
+            val server = manager.openGattServer(ctx, callback) ?: run { status = "GATT non disponibile"; return }
             gatt = server
             val service = BluetoothGattService(serviceUuid, BluetoothGattService.SERVICE_TYPE_PRIMARY)
-            val rx = BluetoothGattCharacteristic(
-                rxUuid,
+            service.addCharacteristic(BluetoothGattCharacteristic(rxUuid,
                 BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-                BluetoothGattCharacteristic.PERMISSION_WRITE,
-            )
-            tx = BluetoothGattCharacteristic(
-                txUuid,
+                BluetoothGattCharacteristic.PERMISSION_WRITE))
+            tx = BluetoothGattCharacteristic(txUuid,
                 BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ,
-                BluetoothGattCharacteristic.PERMISSION_READ,
-            )
+                BluetoothGattCharacteristic.PERMISSION_READ)
             tx.addDescriptor(BluetoothGattDescriptor(cccdUuid,
                 BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE))
-            service.addCharacteristic(rx)
             service.addCharacteristic(tx)
             server.addService(service)
 
             val settings = AdvertiseSettings.Builder()
-                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                .setConnectable(true)
-                .setTimeout(0)
-                .build()
-            val sidBytes = Hub.shortId.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+                .setConnectable(true).setTimeout(0).build()
+            val sidBytes = sid.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
             val data = AdvertiseData.Builder()
                 .addServiceUuid(ParcelUuid(serviceUuid))
                 .addManufacturerData(Proto.BLE_MANUFACTURER_ID, sidBytes)
-                .setIncludeDeviceName(false)
-                .setIncludeTxPowerLevel(false)
-                .build()
+                .setIncludeDeviceName(false).setIncludeTxPowerLevel(false).build()
             val scanResponse = AdvertiseData.Builder().setIncludeDeviceName(true).build()
-            Hub.bleStatus = "avvio advertising…"
+            status = "avvio…"
             advertiser.startAdvertising(settings, data, scanResponse, advCallback)
         } catch (e: Exception) {
             Log.w(tag, "ble start", e)
-            Hub.bleStatus = "errore: ${e.message}"
+            status = "errore: ${e.message}"
         }
     }
 
     fun stop() {
         try {
-            val manager = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advCallback)
+            (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)
+                ?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advCallback)
             gatt?.close()
         } catch (_: Exception) {}
+        links.values.forEach { it.close() }
+        links.clear()
         gatt = null
+        status = "spento"
     }
+
+    private fun link(device: BluetoothDevice) = links.getOrPut(device.address) { Link(device) }
 
     private val callback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                links.getOrPut(device.address) { BleLink(device).also { it.start() } }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                links.remove(device.address)?.closed()
-            }
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) links.remove(device.address)?.close()
         }
 
         override fun onCharacteristicWriteRequest(
@@ -125,9 +109,7 @@ class BleServer(private val ctx: Context) {
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray?,
         ) {
             if (responseNeeded) gatt?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-            if (characteristic.uuid != rxUuid || value == null) return
-            val link = links.getOrPut(device.address) { BleLink(device).also { it.start() } }
-            Msg.decode(value)?.let { link.received(it) }
+            if (characteristic.uuid == rxUuid && value != null) link(device).forward(value)
         }
 
         override fun onDescriptorWriteRequest(
@@ -135,7 +117,7 @@ class BleServer(private val ctx: Context) {
             preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray?,
         ) {
             if (responseNeeded) gatt?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-            links[device.address]?.notifications = value?.firstOrNull()?.toInt() == 1
+            link(device)
         }
 
         override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) {
@@ -145,71 +127,45 @@ class BleServer(private val ctx: Context) {
         override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) {
             gatt?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, ByteArray(0))
         }
-
-        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            links[device.address]?.notified()
-        }
     }
 
-    private inner class BleLink(private val device: BluetoothDevice) : Link {
-        override val transport = "Bluetooth"
-        override val address: String = device.address
-        @Volatile var notifications = false
+    /** One BLE phone <-> one loopback UDP socket to the daemon. */
+    private inner class Link(private val device: BluetoothDevice) {
+        private val socket = DatagramSocket()
+        private val daemon = InetAddress.getLoopbackAddress()
         @Volatile private var open = true
-        @Volatile private var player: Player? = null
-        private val queue = LinkedBlockingQueue<Msg>()
-        private val sent = java.util.concurrent.Semaphore(1)
 
-        fun start() {
-            Thread({ writeLoop() }, "ble-w-$address").apply { isDaemon = true }.start()
+        init {
+            Thread({
+                val buf = ByteArray(512)
+                while (open) {
+                    try {
+                        val p = DatagramPacket(buf, buf.size)
+                        socket.receive(p)
+                        notify(buf.copyOf(p.length))
+                    } catch (_: Exception) {
+                        if (!open) break
+                    }
+                }
+            }, "ble-${device.address}").apply { isDaemon = true }.start()
         }
 
-        fun received(m: Msg) {
-            val p = player
-            when {
-                m is Msg.Hello -> player = Hub.onHello(this, m)
-                m is Msg.Bye -> close()
-                p != null -> Hub.onMessage(this, p, m)
-            }
+        fun forward(packet: ByteArray) {
+            try { socket.send(DatagramPacket(packet, packet.size, daemon, Daemon.INPUT_PORT)) } catch (_: Exception) {}
         }
-
-        override fun send(msg: Msg) { if (open) queue.offer(msg) }
-
-        fun notified() { sent.release() }
 
         @Suppress("DEPRECATION")
-        private fun writeLoop() {
-            while (open) {
-                val m = queue.poll(1, TimeUnit.SECONDS) ?: continue
-                val server = gatt ?: break
-                if (!notifications) {
-                    // Wait briefly for the client to subscribe (Welcome is sent right after Hello).
-                    var waited = 0
-                    while (!notifications && waited < 3000 && open) { Thread.sleep(50); waited += 50 }
-                    if (!notifications) continue
-                }
-                sent.tryAcquire(200, TimeUnit.MILLISECONDS)
-                val bytes = m.encode()
-                try {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        server.notifyCharacteristicChanged(device, tx, false, bytes)
-                    } else {
-                        tx.value = bytes
-                        server.notifyCharacteristicChanged(device, tx, false)
-                    }
-                } catch (e: Exception) {
-                    Log.w(tag, "notify: $e")
-                }
-            }
+        private fun notify(bytes: ByteArray) {
+            val server = gatt ?: return
+            try {
+                if (Build.VERSION.SDK_INT >= 33) server.notifyCharacteristicChanged(device, tx, false, bytes)
+                else { tx.value = bytes; server.notifyCharacteristicChanged(device, tx, false) }
+            } catch (e: Exception) { Log.w(tag, "notify: $e") }
         }
 
-        fun closed() {
+        fun close() {
             open = false
-            Hub.onLinkClosed(this, player)
-        }
-
-        override fun close() {
-            try { gatt?.cancelConnection(device) } catch (_: Exception) {}
+            socket.close()
         }
     }
 }

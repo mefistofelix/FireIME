@@ -16,6 +16,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Log
@@ -37,13 +38,17 @@ data class ServerInfo(
     val sid: String,
     val name: String,
     val ip: String? = null,
-    val port: Int = Proto.TCP_PORT,
+    val port: Int = Proto.INPUT_PORT,
     val ble: BluetoothDevice? = null,
-    val wifiSeen: Long = 0,
+    /** Last reply from the native daemon (input engine running). */
+    val daemonSeen: Long = 0,
+    val daemonVersion: Int = 0,
+    /** Last reply from the TV app (TV reachable, engine not running). */
+    val appSeen: Long = 0,
     val bleSeen: Long = 0,
-    val hid: Boolean = true,
 ) {
-    fun wifiOnline(now: Long = System.currentTimeMillis()) = ip != null && now - wifiSeen < 7000
+    fun daemonOnline(now: Long = System.currentTimeMillis()) = now - daemonSeen < 5000
+    fun wifiOnline(now: Long = System.currentTimeMillis()) = ip != null && (daemonOnline(now) || now - appSeen < 5000)
     fun bleOnline(now: Long = System.currentTimeMillis()) = ble != null && now - bleSeen < 12000
 }
 
@@ -58,23 +63,29 @@ data class Connection(
 )
 
 /**
- * Discovery (UDP broadcast + BLE scan) and the set of live connections. A phone can be
- * connected to several TVs at once; input goes to the [active] one.
+ * Discovery (UDP broadcast + BLE scan), session management and the input path.
+ * A phone can be connected to several TVs at once; input goes to the [active] one.
  */
 @SuppressLint("MissingPermission")
 object Conn : LinkListener {
     private const val TAG = "FireIME.Conn"
     private lateinit var ctx: Context
     private val main = Handler(Looper.getMainLooper())
+    private val worker = HandlerThread("conn-tick").apply { start() }
+    private val tickHandler = Handler(worker.looper)
 
     val servers = MutableStateFlow<Map<String, ServerInfo>>(emptyMap())
     val connections = MutableStateFlow<Map<String, Connection>>(emptyMap())
     val active = MutableStateFlow<String?>(null)
-    val bleScanning = MutableStateFlow(false)
+    /** Round-trip time to the active TV in milliseconds (-1 = unknown). */
+    val rttMs = MutableStateFlow(-1)
+    /** Per-server message about starting the TV's input engine. */
+    val helperStatus = MutableStateFlow<Map<String, String>>(emptyMap())
 
     private val links = ConcurrentHashMap<String, ClientLink>()
     private val wanted = ConcurrentHashMap.newKeySet<String>()
-    private val failures = ConcurrentHashMap<String, Int>()
+    private val helperAttempt = ConcurrentHashMap<String, Long>()
+    private val helperRunning = ConcurrentHashMap.newKeySet<String>()
     private var autoConnectDone = false
     private var startedActivities = 0
     @Volatile private var discovering = false
@@ -91,126 +102,139 @@ object Conn : LinkListener {
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}
         })
+        tickHandler.post(ticker)
     }
 
-    // ---------------------------------------------------------------- connections
+    private val ticker = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            for (l in links.values) { l.tick(now); l.ping(now) }
+            // Engine down (e.g. TV rebooted) and we know where the TV is: start it again.
+            for (sid in wanted) {
+                val l = links[sid] ?: continue
+                val s = servers.value[sid] ?: continue
+                if (!l.connected && l is UdpClientLink && !s.daemonOnline(now)) maybeStartHelper(sid)
+                if (l.connected && s.daemonOnline(now) && s.daemonVersion in 1 until Proto.DAEMON_VERSION) maybeStartHelper(sid)
+            }
+            tickHandler.postDelayed(this, 250)
+        }
+    }
+
+    // ---------------------------------------------------------------- input path
+
+    private var lastGamepad: Msg.Gamepad? = null
+
+    fun send(msg: Msg) {
+        val sid = active.value ?: return
+        val l = links[sid] ?: return
+        l.send(msg)
+        // Releases are critical (a lost one = stuck key): send them twice, they are idempotent.
+        val release = when (msg) {
+            is Msg.Gamepad -> (msg.buttons == 0 && msg.lt == 0 && msg.rt == 0 && (lastGamepad?.let { it.buttons != 0 || it.lt != 0 || it.rt != 0 } ?: false))
+                .also { lastGamepad = msg }
+            is Msg.Keyboard -> msg.keys.all { it == 0 }
+            is Msg.Consumer -> msg.usage == 0
+            is Msg.Mouse -> msg.dx == 0 && msg.dy == 0 && msg.wheel == 0 && msg.pan == 0
+            is Msg.Midi -> msg.data.isNotEmpty() && (msg.data[0].toInt() and 0xF0) == 0x80
+            else -> false
+        }
+        if (release) l.send(msg)
+    }
+
+    // ---------------------------------------------------------------- sessions
 
     fun connect(sid: String) {
         wanted.add(sid)
         active.value = sid
         Prefs.lastServer = sid
-        failures[sid] = 0
         openLink(sid)
+        val s = servers.value[sid]
+        if (s != null && !s.daemonOnline() && s.ip != null) maybeStartHelper(sid, force = true)
     }
 
     fun select(sid: String) {
-        if (connections.value[sid] != null) { active.value = sid; Prefs.lastServer = sid }
+        if (connections.value[sid] != null) { active.value = sid; Prefs.lastServer = sid; rttMs.value = -1 }
     }
 
     fun disconnect(sid: String) {
         wanted.remove(sid)
-        links.remove(sid)?.let { it.send(Msg.Bye); main.postDelayed({ it.close() }, 150) }
+        links.remove(sid)?.close()
         connections.update { it - sid }
         if (active.value == sid) active.value = connections.value.keys.firstOrNull()
     }
-
-    fun send(msg: Msg) {
-        val sid = active.value ?: return
-        links[sid]?.send(msg)
-    }
-
-    val activeConnection: Connection? get() = active.value?.let { connections.value[it] }
 
     fun serverName(sid: String?): String = sid?.let { servers.value[it]?.name } ?: "—"
 
     private fun openLink(sid: String) {
         if (links[sid]?.closed == false) return
         val s = servers.value[sid] ?: return
-        val now = System.currentTimeMillis()
-        val fails = failures[sid] ?: 0
-        val canWifi = s.ip != null
-        val canBle = s.ble != null && hasBlePermission()
-        // Prefer Wi-Fi (lower latency); alternate with Bluetooth when attempts keep failing.
-        val useWifi = when {
-            canWifi && !canBle -> true
-            !canWifi && canBle -> false
-            !canWifi && !canBle -> return
-            s.wifiOnline(now) && !s.bleOnline(now) -> true
-            !s.wifiOnline(now) && s.bleOnline(now) -> false
-            else -> fails % 2 == 0
+        val link = when {
+            s.ip != null && (s.wifiOnline() || !s.bleOnline() || !hasBlePermission()) -> UdpClientLink(sid, s.ip, s.port, this)
+            s.ble != null && hasBlePermission() -> BleClientLink(sid, ctx, s.ble, this)
+            else -> return
         }
-        val link = if (useWifi) TcpClientLink(sid, s.ip!!, s.port, this) else BleClientLink(sid, ctx, s.ble!!, this)
         links[sid] = link
         connections.update { it + (sid to Connection(sid, LinkState.CONNECTING, link.transport)) }
         link.start()
     }
 
     override fun onConnected(link: ClientLink) {
-        failures[link.sid] = 0
+        helperStatus.update { it - link.sid }
         connections.update {
             val old = it[link.sid]
             it + (link.sid to Connection(link.sid, LinkState.CONNECTED, link.transport, old?.player ?: 0, old?.features ?: 0))
         }
     }
 
+    override fun onLost(link: ClientLink) {
+        if (links[link.sid] !== link) return
+        connections.update { it + (link.sid to Connection(link.sid, LinkState.CONNECTING, link.transport)) }
+        // Wi-Fi gone but BLE visible (or vice versa): switch transport.
+        val s = servers.value[link.sid] ?: return
+        val better = (link is UdpClientLink && !s.wifiOnline() && s.bleOnline()) || (link is BleClientLink && s.wifiOnline())
+        if (better) main.post { links.remove(link.sid)?.close(); if (link.sid in wanted) openLink(link.sid) }
+    }
+
     override fun onMessage(link: ClientLink, msg: Msg) {
         when (msg) {
             is Msg.Welcome -> {
                 connections.update { it + (link.sid to Connection(link.sid, LinkState.CONNECTED, link.transport, msg.player, msg.features)) }
-                servers.update { m -> m[link.sid]?.let { m + (link.sid to it.copy(name = msg.serverName)) } ?: m }
+                if (msg.serverName.isNotEmpty()) servers.update { m -> m[link.sid]?.let { m + (link.sid to it.copy(name = msg.serverName)) } ?: m }
                 saveKnown()
-                if (msg.features and Proto.F_HID == 0) maybeStartHelper(link.sid)
-                else helperStatus.update { it - link.sid }
             }
+            is Msg.Pong -> if (active.value == link.sid) rttMs.value = ((System.nanoTime() - msg.time) / 1_000_000).toInt()
             is Msg.Rumble -> if (active.value == link.sid) main.post { Haptics.rumble(msg.strong, msg.weak) }
             else -> {}
         }
     }
 
-    override fun onClosed(link: ClientLink) {
-        if (links[link.sid] !== link) return
-        links.remove(link.sid)
-        val sid = link.sid
-        if (sid in wanted) {
-            failures[sid] = (failures[sid] ?: 0) + 1
-            connections.update { it + (sid to Connection(sid, LinkState.CONNECTING, link.transport)) }
-            main.postDelayed({ if (sid in wanted) openLink(sid) }, 1500)
-        } else {
-            connections.update { it - sid }
-        }
-    }
-
-    // ---------------------------------------------------------------- helper bootstrap
-
-    /** Per-server message about starting the TV's virtual-input helper (absent = nothing to say). */
-    val helperStatus = MutableStateFlow<Map<String, String>>(emptyMap())
-    private val helperAttempt = ConcurrentHashMap<String, Long>()
+    // ---------------------------------------------------------------- engine bootstrap
 
     fun maybeStartHelper(sid: String, force: Boolean = false) {
-        val ip = servers.value[sid]?.ip ?: run {
-            helperStatus.update { it + (sid to "Input virtuale non attivo: collegati alla stessa rete Wi-Fi della TV per attivarlo.") }
-            return
-        }
+        val ip = servers.value[sid]?.ip ?: return
         val now = System.currentTimeMillis()
-        val last = helperAttempt[sid] ?: 0L
-        if (!force && now - last < 20_000) return
+        if (!force && now - (helperAttempt[sid] ?: 0L) < 15_000) return
+        if (now - (helperAttempt[sid] ?: 0L) < 2_000) return
+        if (!helperRunning.add(sid)) return // an attempt (maybe waiting for the TV prompt) is in flight
         helperAttempt[sid] = now
         helperStatus.update {
-            it + (sid to "Attivo l'input virtuale sulla TV… Se sulla TV compare \"Consentire il debug USB?\", " +
+            it + (sid to "Avvio il motore di input sulla TV… Se la TV chiede \"Consentire il debug USB?\", " +
                 "spunta \"Consenti sempre\" e premi OK.")
         }
         Thread({
-            val r = AdbBootstrap.launch(ctx, ip)
-            r.onFailure { e ->
-                helperAttempt[sid] = System.currentTimeMillis()
-                helperStatus.update {
-                    it + (sid to "Impossibile attivare l'input virtuale (${e.message ?: e.javaClass.simpleName}). " +
-                        "Sulla TV attiva Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB, poi tocca qui per riprovare.")
+            AdbBootstrap.launch(ctx, ip)
+                .onSuccess {
+                    helperAttempt[sid] = System.currentTimeMillis()
+                    if (links[sid]?.connected != true) helperStatus.update { it + (sid to "Motore avviato, collegamento…") }
                 }
-            }
-            r.onSuccess {
-                helperStatus.update { it + (sid to "Input virtuale avviato, in attesa della TV…") }
-            }
+                .onFailure { e ->
+                    helperAttempt[sid] = System.currentTimeMillis()
+                    val why = e.message ?: e.javaClass.simpleName
+                    val hint = if (why.contains("NO_SERVER")) "Sulla TV manca l'app FireIME Server."
+                    else "Attiva sulla TV: Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB."
+                    helperStatus.update { it + (sid to "Impossibile avviare il motore ($why). $hint Tocca per riprovare.") }
+                }
+            helperRunning.remove(sid)
         }, "adb-bootstrap").apply { isDaemon = true }.start()
     }
 
@@ -229,6 +253,8 @@ object Conn : LinkListener {
         discovering = true
         Thread({ udpLoop() }, "udp-discovery").apply { isDaemon = true }.start()
         startBleScan()
+        // Known TV whose engine is down (e.g. after a reboot): reconnect immediately.
+        Prefs.lastServer?.let { sid -> if (!autoConnectDone && servers.value[sid]?.ip != null) { autoConnectDone = true; main.post { connect(sid) } } }
     }
 
     fun stopDiscovery() {
@@ -254,20 +280,17 @@ object Conn : LinkListener {
             lock.acquire()
             DatagramSocket().use { s ->
                 s.broadcast = true
-                s.soTimeout = 400
-                val buf = ByteArray(1024)
+                s.soTimeout = 300
+                val buf = ByteArray(2048)
                 val query = Proto.DISCOVERY_QUERY.toByteArray()
                 var lastQuery = 0L
                 while (discovering) {
                     val now = System.currentTimeMillis()
                     if (now - lastQuery > 1500) {
                         lastQuery = now
-                        for (a in broadcastAddresses()) {
-                            try { s.send(DatagramPacket(query, query.size, a, Proto.UDP_PORT)) } catch (_: Exception) {}
-                        }
-                        // Unicast to known servers too (works on networks that filter broadcast).
-                        for (srv in servers.value.values) srv.ip?.let { ip ->
-                            try { s.send(DatagramPacket(query, query.size, InetAddress.getByName(ip), Proto.UDP_PORT)) } catch (_: Exception) {}
+                        val targets = broadcastAddresses() + servers.value.values.mapNotNull { it.ip?.let { ip -> InetAddress.getByName(ip) } }
+                        for (a in targets) for (port in intArrayOf(Proto.UDP_PORT, Proto.APP_DISCOVERY_PORT)) {
+                            try { s.send(DatagramPacket(query, query.size, a, port)) } catch (_: Exception) {}
                         }
                     }
                     try {
@@ -278,9 +301,15 @@ object Conn : LinkListener {
                         val j = JSONObject(text.removePrefix(Proto.DISCOVERY_REPLY))
                         val sid = j.getString("sid")
                         val ip = p.address.hostAddress
+                        val isDaemon = j.optBoolean("hid", false)
+                        val t = System.currentTimeMillis()
                         upsert(sid) {
-                            it.copy(name = j.optString("name", it.name), ip = ip, port = j.optInt("port", Proto.TCP_PORT),
-                                wifiSeen = System.currentTimeMillis(), hid = j.optBoolean("hid", true))
+                            it.copy(
+                                name = j.optString("name", it.name), ip = ip, port = j.optInt("port", Proto.INPUT_PORT),
+                                daemonSeen = if (isDaemon) t else it.daemonSeen,
+                                daemonVersion = if (isDaemon) j.optInt("dv", 0) else it.daemonVersion,
+                                appSeen = if (!isDaemon) t else it.appSeen,
+                            )
                         }
                     } catch (_: SocketTimeoutException) {
                     }
@@ -299,42 +328,41 @@ object Conn : LinkListener {
         return perms.all { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     }
 
+    private var bleScanning = false
+
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val record = result.scanRecord ?: return
             val sidBytes = record.getManufacturerSpecificData(Proto.BLE_MANUFACTURER_ID) ?: return
             val sid = sidBytes.joinToString("") { "%02x".format(it) }
             val name = record.deviceName ?: try { result.device.name } catch (_: SecurityException) { null }
-            upsert(sid) { it.copy(name = if (it.wifiSeen > 0) it.name else (name ?: it.name), ble = result.device, bleSeen = System.currentTimeMillis()) }
+            upsert(sid) { it.copy(name = if (it.ip != null) it.name else (name ?: it.name), ble = result.device, bleSeen = System.currentTimeMillis()) }
         }
 
-        override fun onScanFailed(errorCode: Int) {
-            Log.w(TAG, "BLE scan failed $errorCode")
-            bleScanning.value = false
-        }
+        override fun onScanFailed(errorCode: Int) { bleScanning = false }
     }
 
     fun startBleScan() {
-        if (!discovering || bleScanning.value || !hasBlePermission()) return
+        if (!discovering || bleScanning || !hasBlePermission()) return
         try {
             val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return
             if (!adapter.isEnabled) return
             val scanner = adapter.bluetoothLeScanner ?: return
             val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(UUID.fromString(Proto.BLE_SERVICE))).build()
-            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
             scanner.startScan(listOf(filter), settings, scanCallback)
-            bleScanning.value = true
+            bleScanning = true
         } catch (e: Exception) {
             Log.w(TAG, "BLE scan: $e")
         }
     }
 
     private fun stopBleScan() {
-        if (!bleScanning.value) return
+        if (!bleScanning) return
         try {
             (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(scanCallback)
         } catch (_: Exception) {}
-        bleScanning.value = false
+        bleScanning = false
     }
 
     // ---------------------------------------------------------------- persistence
@@ -346,7 +374,7 @@ object Conn : LinkListener {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val sid = o.getString("sid")
-                map[sid] = ServerInfo(sid, o.optString("name", "Fire TV"), o.optString("ip").ifEmpty { null }, o.optInt("port", Proto.TCP_PORT))
+                map[sid] = ServerInfo(sid, o.optString("name", "Fire TV"), o.optString("ip").ifEmpty { null }, o.optInt("port", Proto.INPUT_PORT))
             }
             servers.value = map
         } catch (_: Exception) {}
@@ -354,15 +382,9 @@ object Conn : LinkListener {
 
     private fun saveKnown() {
         val arr = JSONArray()
-        for (s in servers.value.values) if (s.ip != null || s.sid in wanted) {
-            arr.put(JSONObject().put("sid", s.sid).put("name", s.name).put("ip", s.ip ?: "").put("port", s.port))
+        for (s in servers.value.values) if (s.ip != null) {
+            arr.put(JSONObject().put("sid", s.sid).put("name", s.name).put("ip", s.ip).put("port", s.port))
         }
         Prefs.knownServers = arr.toString()
-    }
-
-    fun forget(sid: String) {
-        disconnect(sid)
-        servers.update { it - sid }
-        saveKnown()
     }
 }

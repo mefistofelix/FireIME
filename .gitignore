@@ -8,3 +8,4 @@ local.properties
 !debug.p12
 *.jks
 *.keystore
+server/src/main/jniLibs/
