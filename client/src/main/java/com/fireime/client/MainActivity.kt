@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
@@ -69,7 +70,10 @@ import com.fireime.client.modes.PanelHi
 import com.fireime.client.modes.TextDim
 import kotlinx.coroutines.delay
 
+/** Settings screen: TVs, Bluetooth pairing, general options. Opened from the input screens' menu. */
 class MainActivity : ComponentActivity() {
+    companion object { const val EXTRA_PAIR = "pair" }
+
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         Conn.startBleScan()
         Conn.startBt()
@@ -113,10 +117,14 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(Bg).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("FireIME", color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("Il telefono diventa joypad, mouse, tastiera e tastiera MIDI per la tua Fire TV.", color = TextDim, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).clickable { finish() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White)
+                }
+                Text("Impostazioni", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            }
 
-            Section("Fire TV trovate")
+            Section("Fire TV")
             if (servers.isEmpty()) {
                 Text("Nessuna Fire TV ancora associata. Associala una volta via Bluetooth qui sotto.",
                     color = TextDim, fontSize = 14.sp)
@@ -127,7 +135,8 @@ class MainActivity : ComponentActivity() {
 
             val btStatus by BtHid.status.collectAsState()
             val btHost by BtHid.host.collectAsState()
-            var showPair by remember { mutableStateOf(false) }
+            var showPair by remember { mutableStateOf(intent.getBooleanExtra(EXTRA_PAIR, false)) }
+            LaunchedEffect(Unit) { if (showPair) try { pairNewTv() } catch (_: Exception) {} }
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel)
                     .clickable { showPair = true; try { pairNewTv() } catch (_: Exception) {} }.padding(14.dp),
@@ -163,17 +172,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.clickable { active?.let { Conn.maybeStartHelper(it, force = true) } })
             }
 
-            Section("Modalità")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ModeTile("Joypad", Icons.Filled.SportsEsports, Modifier.weight(1f)) { open(GamepadActivity::class.java) }
-                ModeTile("Mouse", Icons.Filled.Mouse, Modifier.weight(1f)) { open(MouseActivity::class.java) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ModeTile("Tastiera", Icons.Filled.Keyboard, Modifier.weight(1f)) { open(KeyboardActivity::class.java) }
-                ModeTile("MIDI", Icons.Filled.MusicNote, Modifier.weight(1f)) { open(MidiActivity::class.java) }
-            }
-
-            Section("Impostazioni")
+            Section("Generali")
             var name by remember { mutableStateOf(Prefs.name) }
             OutlinedTextField(
                 value = name,

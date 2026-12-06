@@ -43,6 +43,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fireime.client.Conn
 import com.fireime.client.Haptics
+import com.fireime.client.Prefs
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import com.fireime.protocol.Msg
 
 class KeyboardActivity : ModeActivity() {
@@ -52,25 +56,32 @@ class KeyboardActivity : ModeActivity() {
     override fun releaseAll() = kb.reset()
 
     @Composable
+    override fun MenuExtras() {
+        MenuHeader("Tastiera")
+        MenuSwitch("Vibrazione ai tasti", Prefs.hapticKeys) { Prefs.hapticKeys = it }
+    }
+
+    @Composable
     override fun Content() {
         var tick by remember { mutableIntStateOf(0) }
         var textMode by remember { mutableStateOf(false) }
         kb.onRedraw = { tick++ }
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Button(
                     onClick = { textMode = !textMode },
                     colors = ButtonDefaults.buttonColors(containerColor = if (textMode) Accent else PanelHi,
                         contentColor = if (textMode) Color.Black else Color.White),
-                    modifier = Modifier.height(36.dp),
-                ) { Text(if (textMode) "Chiudi testo" else "Scrivi testo (tastiera del telefono)", fontSize = 13.sp) }
-                if (textMode) TextEntry(Modifier.weight(1f))
-                else Text("Tocca Shift/Ctrl/Alt: 1 tap = una volta, 2 tap = bloccato, tieni premuto = combinazione",
-                    color = TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.height(34.dp),
+                ) { Text(if (textMode) "✕  Chiudi" else "✎  Scrivi un testo", fontSize = 13.sp) }
+                if (textMode) TextEntry(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)))
+                else Text("Shift · Ctrl · Alt — tocco: una volta · doppio tocco: bloccato · tieni premuto: combinazione",
+                    color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             Canvas(
                 Modifier.fillMaxWidth().weight(1f)
@@ -215,18 +226,22 @@ class KeyboardController {
     fun draw(s: DrawScope) = with(s) {
         val pressed = ptrKeys.values.toSet()
         val shift = shiftActive
-        val gap = h * 0.008f
+        val gap = h * 0.009f
         for ((k, r) in placed) {
             val mod = if (HidKeys.isModifier(k.usage)) modState(k.usage) else Mod.OFF
             val bg = when {
                 k in pressed -> Accent
                 mod == Mod.LOCKED -> Accent
                 mod == Mod.ONESHOT || mod == Mod.HELD -> AccentDim
-                HidKeys.isModifier(k.usage) || k.width > 1.2f || k.label.length > 1 -> PanelHi
-                else -> Panel
+                HidKeys.isModifier(k.usage) || k.width > 1.2f || k.label.length > 1 -> Color(0xFF262632)
+                else -> Color(0xFF34343F)
             }
-            drawRoundRect(bg, topLeft = Offset(r.left + gap, r.top + gap), size = Size(r.width - 2 * gap, r.height - 2 * gap),
-                cornerRadius = CornerRadius(h * 0.015f))
+            val tl = Offset(r.left + gap, r.top + gap)
+            val sz = Size(r.width - 2 * gap, r.height - 2 * gap)
+            // key "depth": darker bottom edge
+            drawRoundRect(Color(0xFF0A0A0E), topLeft = tl + Offset(0f, gap * 0.9f), size = sz, cornerRadius = CornerRadius(h * 0.018f))
+            drawRoundRect(bg, topLeft = tl, size = sz, cornerRadius = CornerRadius(h * 0.018f))
+            if (mod == Mod.LOCKED) drawCircle(Color.Black, gap * 1.2f, Offset(r.right - gap * 4, r.top + gap * 4))
             val text = when {
                 shift && k.shifted != null -> k.shifted
                 shift && k.label.length == 1 && k.label[0].isLetter() -> k.label.uppercase()

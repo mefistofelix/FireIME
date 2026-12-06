@@ -3,6 +3,11 @@ package com.fireime.client.modes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -31,14 +36,33 @@ class MidiActivity : ModeActivity() {
     override fun Content() {
         var tick by remember { mutableIntStateOf(0) }
         midi.onRedraw = { tick++ }
-        Canvas(
-            Modifier.fillMaxSize()
-                .onSizeChanged { midi.layout(it.width.toFloat(), it.height.toFloat()) }
-                .multiTouch { id, x, y, down -> midi.touch(id, x, y, down) },
-        ) {
-            if (tick < 0) return@Canvas
-            midi.draw(this)
+        val servers by Conn.servers.collectAsState()
+        val active by Conn.active.collectAsState()
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+            Canvas(
+                Modifier.fillMaxSize()
+                    .onSizeChanged { midi.layout(it.width.toFloat(), it.height.toFloat()) }
+                    .multiTouch { id, x, y, down -> midi.touch(id, x, y, down) },
+            ) {
+                if (tick < 0) return@Canvas
+                midi.draw(this)
+            }
+            val s = active?.let { servers[it] }
+            if (s != null && s.ip == null) {
+                androidx.compose.material3.Text(
+                    "Il MIDI viaggia via Wi-Fi: apri l'app MIDI sulla TV (es. Fireboard) con il telefono sulla stessa rete.",
+                    color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                        .background(Color(0xDD2A1A10)).padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
+    }
+
+    @Composable
+    override fun MenuExtras() {
+        MenuHeader("MIDI")
+        MenuSwitch("Vibrazione sui pad", Prefs.hapticKeys) { Prefs.hapticKeys = it }
     }
 }
 
@@ -238,16 +262,17 @@ class MidiController {
             label(noteName(n), left + cell / 2, top + cell / 2, cell * 0.2f, if (on || pc == 0) Color.Black else TextDim)
         }
         val labels = listOf(
-            "Ott −", "Ott +", "Can −", "Can +",
-            (if (scale) "Scala Do magg." else "Cromatico") + " · ${noteName(base)} · Ch ${channel + 1}",
+            "Ottava −", "Ottava +", "Canale −", "Canale +",
+            (if (scale) "Do maggiore" else "Cromatico") + " · da ${noteName(base)} · Can ${channel + 1}",
             if (dynamicVel) "Velocity: dinamica" else "Velocity: fissa",
             "SUSTAIN", "Stop note",
         )
         for ((i, r) in btnRects.withIndex()) {
-            val on = (i == 6 && sustain)
+            val on = (i == 6 && sustain) || ptrs.values.any { it is Zone.Btn && it.index == i }
             val g = h * 0.01f
-            drawRoundRect(if (on) Accent else PanelHi, topLeft = Offset(r.left + g, r.top + g), size = Size(r.width - 2 * g, r.height - 2 * g),
-                cornerRadius = CornerRadius(g * 2))
+            val bg = when { on -> Accent; i == 4 -> Color(0xFF26263A); i == 7 -> Color(0xFF3A1E1E); else -> PanelHi }
+            drawRoundRect(bg, topLeft = Offset(r.left + g, r.top + g), size = Size(r.width - 2 * g, r.height - 2 * g),
+                cornerRadius = CornerRadius(g * 2.5f))
             label(labels[i], r.center.x, r.center.y, min(r.height * 0.24f, r.width * 0.11f), if (on) Color.Black else Color.White)
         }
         drawSlider(bendRect, (bend / 8191f + 1f) / 2f, "PITCH")

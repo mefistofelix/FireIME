@@ -61,6 +61,10 @@ object Prefs {
     var gyroMouse: Boolean
         get() = p.getBoolean("gyro_mouse", false)
         set(v) = p.edit().putBoolean("gyro_mouse", v).apply()
+    /** Input screen the app opens on ("pad", "mouse", "kb", "midi"). */
+    var lastMode: String
+        get() = p.getString("last_mode", "pad")!!
+        set(v) = p.edit().putString("last_mode", v).apply()
     /** Optional native engine started over ADB (rumble, Wi-Fi input). Off: nothing to enable on the TV. */
     var adbEngine: Boolean
         get() = p.getBoolean("adb_engine", false)

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import com.fireime.client.Conn
 import com.fireime.client.Haptics
+import com.fireime.client.Prefs
 import com.fireime.protocol.Msg
 import com.fireime.protocol.Pad
 import kotlin.math.atan2
@@ -29,6 +30,13 @@ class GamepadActivity : ModeActivity() {
     private val pad = PadController()
 
     override fun releaseAll() = pad.reset()
+
+    @Composable
+    override fun MenuExtras() {
+        MenuHeader("Joypad")
+        MenuSwitch("Vibrazione alla pressione", Prefs.hapticKeys) { Prefs.hapticKeys = it }
+        MenuSwitch("Vibrazione dai giochi (motore avanzato)", Prefs.rumble) { Prefs.rumble = it }
+    }
 
     @Composable
     override fun Content() {
@@ -93,27 +101,27 @@ class PadController {
     fun layout(width: Float, height: Float) {
         w = width; h = height
         stickR = h * 0.17f
-        lHome = Offset(w * 0.15f, h * 0.45f)
-        rHome = Offset(w * 0.68f, h * 0.74f)
-        dpadC = Offset(w * 0.32f, h * 0.74f)
-        dpadR = h * 0.16f
-        faceC = Offset(w * 0.85f, h * 0.45f)
-        faceGap = h * 0.135f
-        val br = h * 0.075f
+        lHome = Offset(w * 0.16f, h * 0.52f)
+        rHome = Offset(w * 0.66f, h * 0.76f)
+        dpadC = Offset(w * 0.34f, h * 0.76f)
+        dpadR = h * 0.15f
+        faceC = Offset(w * 0.84f, h * 0.50f)
+        faceGap = h * 0.14f
+        val br = h * 0.08f
         face[0].c = faceC + Offset(0f, faceGap); face[1].c = faceC + Offset(faceGap, 0f)
         face[2].c = faceC + Offset(-faceGap, 0f); face[3].c = faceC + Offset(0f, -faceGap)
         face.forEach { it.r = br }
-        val sh = h * 0.15f
-        shoulderRects[l2] = Rect(0f, 0f, w * 0.15f, sh)
-        shoulderRects[l1] = Rect(w * 0.155f, 0f, w * 0.31f, sh)
-        shoulderRects[r1] = Rect(w * 0.69f, 0f, w * 0.845f, sh)
-        shoulderRects[r2] = Rect(w * 0.85f, 0f, w, sh)
+        val sh = h * 0.16f
+        shoulderRects[l2] = Rect(w * 0.01f, h * 0.02f, w * 0.13f, sh)
+        shoulderRects[l1] = Rect(w * 0.14f, h * 0.02f, w * 0.31f, sh)
+        shoulderRects[r1] = Rect(w * 0.69f, h * 0.02f, w * 0.86f, sh)
+        shoulderRects[r2] = Rect(w * 0.87f, h * 0.02f, w * 0.99f, sh)
         val sr = h * 0.05f
-        small[0].c = Offset(w * 0.42f, h * 0.30f)
-        small[1].c = Offset(w * 0.50f, h * 0.30f)
-        small[2].c = Offset(w * 0.58f, h * 0.30f)
-        small[3].c = Offset(w * 0.46f, h * 0.88f)
-        small[4].c = Offset(w * 0.54f, h * 0.88f)
+        small[0].c = Offset(w * 0.42f, h * 0.36f)
+        small[1].c = Offset(w * 0.50f, h * 0.36f)
+        small[2].c = Offset(w * 0.58f, h * 0.36f)
+        small[3].c = Offset(w * 0.455f, h * 0.92f)
+        small[4].c = Offset(w * 0.545f, h * 0.92f)
         small.forEach { it.r = sr }
         onRedraw()
     }
@@ -230,52 +238,63 @@ class PadController {
         // Sticks
         drawStick(ptrs.values.firstOrNull { it.kind == Kind.LSTICK }, lHome, "L")
         drawStick(ptrs.values.firstOrNull { it.kind == Kind.RSTICK }, rHome, "R")
-        // D-pad
+        // D-pad: a real cross, pressed arms lit
         val arm = dpadR * 0.36f
-        drawCircle(Panel, dpadR * 1.05f, dpadC)
+        val len = dpadR * 1.05f
+        drawCircle(Panel, dpadR * 1.25f, dpadC)
+        drawRoundRect(PanelHi, topLeft = dpadC - Offset(len, arm), size = Size(len * 2, arm * 2), cornerRadius = CornerRadius(arm * 0.5f))
+        drawRoundRect(PanelHi, topLeft = dpadC - Offset(arm, len), size = Size(arm * 2, len * 2), cornerRadius = CornerRadius(arm * 0.5f))
         for ((flag, dir) in listOf(Pad.UP to Offset(0f, -1f), Pad.DOWN to Offset(0f, 1f), Pad.LEFT to Offset(-1f, 0f), Pad.RIGHT to Offset(1f, 0f))) {
-            val c = dpadC + dir * (dpadR * 0.6f)
+            val c = dpadC + dir * (len - arm)
             val on = pressed and flag != 0
-            drawRoundRect(if (on) Accent else PanelHi, topLeft = c - Offset(arm, arm), size = Size(arm * 2, arm * 2), cornerRadius = CornerRadius(arm * 0.4f))
+            if (on) drawRoundRect(Accent, topLeft = c - Offset(arm, arm), size = Size(arm * 2, arm * 2), cornerRadius = CornerRadius(arm * 0.5f))
             val arrow = when (flag) { Pad.UP -> "▲"; Pad.DOWN -> "▼"; Pad.LEFT -> "◀"; else -> "▶" }
-            label(arrow, c.x, c.y, arm * 0.9f, if (on) Color.Black else TextDim)
+            label(arrow, c.x, c.y, arm * 0.8f, if (on) Color.Black else TextDim)
         }
         // Face buttons
+        drawCircle(Panel, faceGap + faceGap * 0.85f, faceC)
         for (b in face) {
             val on = pressed and b.flag != 0
-            drawCircle(if (on) b.color else b.color.copy(alpha = 0.28f), b.r, b.c)
-            drawCircle(b.color, b.r, b.c, style = Stroke(b.r * 0.08f))
-            label(b.label, b.c.x, b.c.y, b.r * 0.9f, if (on) Color.Black else b.color)
+            drawCircle(if (on) b.color else Color(0xFF15151C), b.r, b.c)
+            drawCircle(b.color.copy(alpha = if (on) 1f else 0.85f), b.r, b.c, style = Stroke(b.r * 0.1f))
+            label(b.label, b.c.x, b.c.y, b.r * 0.85f, if (on) Color.Black else b.color)
         }
         // Shoulders / triggers
         for (b in shoulders) {
             val r = shoulderRects[b] ?: continue
             val on = when (b.trigger) { 1 -> sent.lt > 0; 2 -> sent.rt > 0; else -> pressed and b.flag != 0 }
-            val inset = h * 0.012f
-            drawRoundRect(if (on) Accent else PanelHi, topLeft = Offset(r.left + inset, r.top + inset),
-                size = Size(r.width - inset * 2, r.height - inset * 2), cornerRadius = CornerRadius(h * 0.03f))
-            label(b.label, r.center.x, r.center.y, r.height * 0.38f, if (on) Color.Black else Color.White)
+            val corner = CornerRadius(r.height * 0.45f)
+            drawRoundRect(if (on) Accent else PanelHi, topLeft = r.topLeft, size = r.size, cornerRadius = corner)
+            if (!on) drawRoundRect(Color(0x22FFFFFF), topLeft = r.topLeft, size = r.size, cornerRadius = corner, style = Stroke(h * 0.004f))
+            label(b.label, r.center.x, r.center.y, r.height * 0.36f, if (on) Color.Black else Color.White)
         }
         // Small center buttons
         for (b in small) {
             val on = pressed and b.flag != 0
-            drawRoundRect(if (on) Accent else PanelHi, topLeft = b.c - Offset(b.r * 1.6f, b.r * 0.8f),
-                size = Size(b.r * 3.2f, b.r * 1.6f), cornerRadius = CornerRadius(b.r * 0.8f))
-            label(b.label, b.c.x, b.c.y, b.r * 0.6f, if (on) Color.Black else TextDim)
+            if (b.flag == Pad.HOME) {
+                drawCircle(if (on) Accent else PanelHi, b.r * 1.15f, b.c)
+                label("⌂", b.c.x, b.c.y, b.r * 1.1f, if (on) Color.Black else Color.White)
+                continue
+            }
+            drawRoundRect(if (on) Accent else PanelHi, topLeft = b.c - Offset(b.r * 1.7f, b.r * 0.75f),
+                size = Size(b.r * 3.4f, b.r * 1.5f), cornerRadius = CornerRadius(b.r * 0.75f))
+            label(b.label, b.c.x, b.c.y, b.r * 0.55f, if (on) Color.Black else TextDim)
         }
     }
 
     private fun DrawScope.drawStick(ptr: Ptr?, home: Offset, name: String) {
         val center = ptr?.center ?: home
-        drawCircle(Panel, stickR * 1.08f, center)
-        drawCircle(PanelHi, stickR * 1.08f, center, style = Stroke(h * 0.006f))
+        drawCircle(Panel, stickR * 1.12f, center)
+        drawCircle(PanelHi, stickR * 1.12f, center, style = Stroke(h * 0.006f))
+        drawCircle(Color(0x14FFFFFF), stickR * 0.5f, center)
         val knob = if (ptr == null) center else {
             val d = ptr.pos - ptr.center
             val len = hypot(d.x, d.y)
             ptr.center + if (len > stickR) d * (stickR / len) else d
         }
-        drawCircle(if (ptr != null) Accent else AccentDim, stickR * 0.46f, knob)
-        label(name, knob.x, knob.y, stickR * 0.3f, Color.Black)
-        if (ptr == null) label("stick $name", home.x, home.y + stickR * 1.35f, h * 0.03f, TextDim)
+        drawCircle(Color(0x55000000), stickR * 0.5f, knob + Offset(0f, stickR * 0.06f))
+        drawCircle(if (ptr != null) Accent else Color(0xFF3A3A4A), stickR * 0.48f, knob)
+        drawCircle(if (ptr != null) Color(0xFFFFB070) else Color(0xFF4A4A5C), stickR * 0.48f, knob, style = Stroke(h * 0.006f))
+        label(name, knob.x, knob.y, stickR * 0.28f, if (ptr != null) Color.Black else TextDim)
     }
 }

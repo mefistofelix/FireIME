@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import com.fireime.client.Conn
 import com.fireime.client.Haptics
@@ -50,6 +51,14 @@ class MouseActivity : ModeActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun releaseAll() = mouse.reset()
+
+    @Composable
+    override fun MenuExtras() {
+        MenuHeader("Mouse")
+        MenuSlider("Velocità", Prefs.mouseSpeed, 0.5f..4f) { Prefs.mouseSpeed = it }
+        MenuSwitch("Air mouse (muovi il telefono)", mouse.gyroOn) { mouse.setGyro(it) }
+        MenuSwitch("Vibrazione ai click", Prefs.hapticKeys) { Prefs.hapticKeys = it }
+    }
 
     @Composable
     override fun Content() {
@@ -96,19 +105,20 @@ class MouseController {
     var gyroOn = Prefs.gyroMouse
         private set
 
+    fun setGyro(on: Boolean) { gyroOn = on; Prefs.gyroMouse = on; lastGyroT = 0; onRedraw() }
+
     private val buttons get() = held or (if (dragHeld) 1 else 0)
 
     fun layout(width: Float, height: Float) {
         w = width; h = height
-        val barH = min(h * 0.2f, 220f).coerceAtLeast(140f)
-        val stripW = w * 0.13f
+        val barH = min(h * 0.2f, 240f).coerceAtLeast(150f)
+        val stripW = min(w * 0.14f, 170f)
         padRect = Rect(0f, 0f, w - stripW, h - barH)
-        scrollRect = Rect(w - stripW, 0f, w, h - barH - stripW)
-        gyroRect = Rect(w - stripW, h - barH - stripW, w, h - barH)
-        val bw = w / 3f
-        buttonRects[Zone.LEFT] = Rect(0f, h - barH, bw * 1.25f, h)
-        buttonRects[Zone.MIDDLE] = Rect(bw * 1.25f, h - barH, bw * 1.75f, h)
-        buttonRects[Zone.RIGHT] = Rect(bw * 1.75f, h - barH, w, h)
+        scrollRect = Rect(w - stripW, 0f, w, h - barH)
+        gyroRect = Rect.Zero
+        buttonRects[Zone.LEFT] = Rect(0f, h - barH, w * 0.43f, h)
+        buttonRects[Zone.MIDDLE] = Rect(w * 0.43f, h - barH, w * 0.57f, h)
+        buttonRects[Zone.RIGHT] = Rect(w * 0.57f, h - barH, w, h)
         onRedraw()
     }
 
@@ -241,29 +251,50 @@ class MouseController {
     }
 
     fun draw(s: DrawScope) = with(s) {
-        val r = h * 0.02f
-        drawRoundRect(Panel, topLeft = padRect.topLeft + Offset(r, r), size = Size(padRect.width - 2 * r, padRect.height - 2 * r), cornerRadius = CornerRadius(r * 2))
-        val cy = padRect.center.y
-        val ts = min(w, h) * 0.035f
-        label("Trascina: muovi  ·  Tap: click", padRect.center.x, cy - ts * 1.6f, ts, TextDim)
-        label("2 dita: scorri · tap a 2 dita: click destro", padRect.center.x, cy, ts, TextDim)
-        label("Doppio tap e trascina: seleziona / trascina", padRect.center.x, cy + ts * 1.6f, ts, TextDim)
-        for (p in ptrs.values) if (p.zone == Zone.PAD) drawCircle(AccentDim, h * 0.05f, p.last)
-
-        drawRoundRect(PanelHi, topLeft = scrollRect.topLeft + Offset(r / 2, r), size = Size(scrollRect.width - r * 1.5f, scrollRect.height - r * 2), cornerRadius = CornerRadius(r * 2))
-        for (i in 0 until 7) {
-            val y = scrollRect.top + scrollRect.height * (i + 1) / 8f
-            drawLine(TextDim, Offset(scrollRect.left + scrollRect.width * 0.3f, y), Offset(scrollRect.right - scrollRect.width * 0.3f, y), strokeWidth = 3f)
+        val g = min(w, h) * 0.012f
+        val corner = CornerRadius(min(w, h) * 0.04f)
+        // Touchpad with a faint dot grid
+        val pad = Rect(padRect.left + g, padRect.top + g, padRect.right - g / 2, padRect.bottom - g / 2)
+        drawRoundRect(Panel, topLeft = pad.topLeft, size = pad.size, cornerRadius = corner)
+        val step = min(w, h) * 0.09f
+        var gy = pad.top + step / 2
+        while (gy < pad.bottom) {
+            var gx = pad.left + step / 2
+            while (gx < pad.right) { drawCircle(Color(0x18FFFFFF), 2.5f, Offset(gx, gy)); gx += step }
+            gy += step
         }
-        drawRoundRect(if (gyroOn) Accent else PanelHi, topLeft = gyroRect.topLeft + Offset(r / 2, r / 2), size = Size(gyroRect.width - r * 1.5f, gyroRect.height - r), cornerRadius = CornerRadius(r * 2))
-        label("AIR", gyroRect.center.x, gyroRect.center.y, gyroRect.width * 0.22f, if (gyroOn) Color.Black else TextDim)
+        if (ptrs.isEmpty()) {
+            val ts = min(w, h) * 0.032f
+            val cy = pad.center.y
+            label(if (gyroOn) "Air mouse attivo: muovi il telefono" else "Trascina per muovere · tocca per cliccare",
+                pad.center.x, cy - ts * 0.9f, ts * 1.1f, TextDim)
+            label("2 dita: scorri e click destro · doppio tocco e trascina: seleziona", pad.center.x, cy + ts * 0.9f, ts * 0.85f, Color(0xFF6A6A7A))
+        }
+        for (p in ptrs.values) if (p.zone == Zone.PAD) {
+            drawCircle(AccentDim, h * 0.055f, p.last)
+            drawCircle(Accent, h * 0.055f, p.last, style = Stroke(3f))
+        }
 
+        // Scroll strip
+        val sr = Rect(scrollRect.left + g / 2, scrollRect.top + g, scrollRect.right - g, scrollRect.bottom - g / 2)
+        val scrolling = ptrs.values.any { it.zone == Zone.SCROLL }
+        drawRoundRect(if (scrolling) Color(0xFF3A2A1C) else PanelHi, topLeft = sr.topLeft, size = sr.size, cornerRadius = corner)
+        label("▲", sr.center.x, sr.top + sr.width * 0.45f, sr.width * 0.3f, TextDim)
+        label("▼", sr.center.x, sr.bottom - sr.width * 0.45f, sr.width * 0.3f, TextDim)
+        for (i in 0 until 5) {
+            val y = sr.center.y + (i - 2) * sr.width * 0.22f
+            drawLine(Color(0x55FFFFFF), Offset(sr.left + sr.width * 0.3f, y), Offset(sr.right - sr.width * 0.3f, y), strokeWidth = 4f)
+        }
+
+        // Buttons
         for ((z, rect) in buttonRects) {
             val mask = when (z) { Zone.LEFT -> 1; Zone.RIGHT -> 2; else -> 4 }
             val on = buttons and mask != 0
-            drawRoundRect(if (on) Accent else PanelHi, topLeft = rect.topLeft + Offset(r / 2, r / 2), size = Size(rect.width - r, rect.height - r), cornerRadius = CornerRadius(r * 2))
-            val name = when (z) { Zone.LEFT -> "SINISTRO"; Zone.RIGHT -> "DESTRO"; else -> "•" }
-            label(name, rect.center.x, rect.center.y, rect.height * 0.2f, if (on) Color.Black else Color.White)
+            val rr = Rect(rect.left + g, rect.top + g / 2, rect.right - g, rect.bottom - g)
+            drawRoundRect(if (on) Accent else PanelHi, topLeft = rr.topLeft, size = rr.size, cornerRadius = corner)
+            val name = when (z) { Zone.LEFT -> "Sinistro"; Zone.RIGHT -> "Destro"; else -> "●" }
+            label(name, rr.center.x, rr.center.y, if (z == Zone.MIDDLE) rr.height * 0.18f else rr.height * 0.22f,
+                if (on) Color.Black else Color.White)
         }
     }
 }
