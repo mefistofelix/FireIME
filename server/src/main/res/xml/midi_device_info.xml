@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<devices>
+    <device manufacturer="FireIME" product="FireIME Wireless MIDI">
+        <output-port name="FireIME Pads" />
+    </device>
+</devices>

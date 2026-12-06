@@ -1,0 +1,59 @@
+name: Build APKs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.FIREIME_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fireime.p12"
+            echo "FIREIME_KEYSTORE=$RUNNER_TEMP/fireime.p12" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        env:
+          FIREIME_KS_PASS: ${{ secrets.FIREIME_KS_PASS }}
+        run: gradle --no-daemon :server:assembleRelease :client:assembleRelease
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          cp server/build/outputs/apk/release/server-release.apk out/FireIME-Server.apk
+          cp client/build/outputs/apk/release/client-release.apk out/FireIME-Client.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireIME-apks
+          path: out/*.apk
+
+      - name: Publish rolling "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest out/*.apk --title "FireIME build ${{ github.run_number }}" \
+            --notes "Build automatica da ${{ github.sha }}" --prerelease
