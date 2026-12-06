@@ -13,8 +13,10 @@ controllers.
 
 ## How the input reaches other apps
 
-Android does not let a normal app inject input into other apps. FireIME's server starts a small
-helper as the ADB `shell` user (exactly like scrcpy does) through the TV's own ADB daemon on `127.0.0.1:5555`.
+Android does not let a normal app inject input into other apps. FireIME uses a small helper that runs as
+the ADB `shell` user (like scrcpy does). Fire OS refuses ADB connections coming from the TV itself, so the
+**phone** starts the helper over ADB on Wi‑Fi (port 5555) the first time it connects; the server app then talks
+to the helper over loopback TCP (the connecting uid is verified, only the server app is accepted).
 The helper creates kernel-level virtual HID devices through `/dev/uhid`:
 
 * **Gamepad** – announced as an Xbox One S Bluetooth controller (`045e:02fd`): Android applies the stock
@@ -27,8 +29,10 @@ Every phone gets its own devices (created on first use), and keeps the same play
 ### One-time setup on the TV
 
 1. *Settings → My Fire TV → Developer options*: enable **ADB debugging** (and *Apps from unknown sources*).
-2. Install and open **FireIME Server** once. Fire OS shows "Allow USB debugging?" for the app's key:
-   tick *Always allow* and confirm. From then on the server starts at boot and needs nothing else.
+2. Install and open **FireIME Server** once (it then starts by itself at boot).
+3. Connect a phone with the FireIME app: the TV shows "Allow USB debugging?" for the phone's key.
+   Tick *Always allow* and confirm. After a TV reboot the first phone that connects restarts the helper
+   automatically, with no prompt.
 
 ## Client modes
 
