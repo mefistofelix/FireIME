@@ -24,6 +24,14 @@ class BleService : Service() {
 
         fun setEnabled(ctx: Context, on: Boolean) {
             ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putBoolean("ble", on).apply()
+            // The boot receiver exists only for Bluetooth: keep it disabled otherwise, so the app
+            // never wakes up on its own.
+            ctx.packageManager.setComponentEnabledSetting(
+                android.content.ComponentName(ctx, BootReceiver::class.java),
+                if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP,
+            )
             val i = Intent(ctx, BleService::class.java)
             if (on) ctx.startForegroundService(i) else ctx.stopService(i)
         }

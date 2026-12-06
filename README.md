@@ -7,17 +7,26 @@ controllers.
 
 | Module   | Runs on        | What it does |
 |----------|----------------|--------------|
-| `server` | Fire TV        | Advertises itself (UDP discovery + BLE), accepts phones, creates virtual HID devices, exposes a virtual MIDI port |
+| `server/native/fireimed.c` | Fire TV | The input engine: native daemon (~2 MB RAM, idle = 0% CPU) doing discovery, UDP input and virtual HID devices |
+| `server` (app) | Fire TV | Ships the daemon, status screen, on-demand MIDI device, optional Bluetooth LE bridge. Nothing runs in background by default |
 | `client` | Phone          | Finds TVs automatically, connects to one or more, and offers 4 touch-optimised input modes |
-| `protocol` | shared       | Tiny binary protocol used by both |
+| `protocol` | shared       | Tiny binary datagram protocol used by both |
 
 ## How the input reaches other apps
 
-Android does not let a normal app inject input into other apps. FireIME uses a small helper that runs as
-the ADB `shell` user (like scrcpy does). Fire OS refuses ADB connections coming from the TV itself, so the
-**phone** starts the helper over ADB on Wi‑Fi (port 5555) the first time it connects; the server app then talks
-to the helper over loopback TCP (the connecting uid is verified, only the server app is accepted).
-The helper creates kernel-level virtual HID devices through `/dev/uhid`:
+Android does not let a normal app inject input into other apps. FireIME's engine, `fireimed`, is a native
+single-threaded `epoll` daemon that runs as the ADB `shell` user (like scrcpy's server). Fire OS refuses ADB
+connections coming from the TV itself, so the **phone** starts it over ADB on Wi‑Fi (port 5555) when it
+connects, and again automatically after a TV reboot. The input path is as short as it gets:
+
+```
+phone touch ─UDP─▶ fireimed ─/dev/uhid─▶ kernel HID driver ─▶ Android input ─▶ RetroArch / any app
+```
+
+Packets carry a sequence number and session token: duplicates and late packets are dropped, releases are
+sent twice, so a lost datagram never leaves a key stuck and never blocks later input (unlike TCP).
+The phone holds a low-latency Wi‑Fi lock and reads touches unbuffered while an input screen is open.
+The daemon creates kernel-level virtual HID devices through `/dev/uhid`:
 
 * **Gamepad** – announced as an Xbox One S Bluetooth controller (`045e:02fd`): Android applies the stock
   Xbox mapping and the kernel's `hid-microsoft` driver provides **rumble**, which is forwarded to the phone's vibrator.
@@ -29,10 +38,13 @@ Every phone gets its own devices (created on first use), and keeps the same play
 ### One-time setup on the TV
 
 1. *Settings → My Fire TV → Developer options*: enable **ADB debugging** (and *Apps from unknown sources*).
-2. Install and open **FireIME Server** once (it then starts by itself at boot).
-3. Connect a phone with the FireIME app: the TV shows "Allow USB debugging?" for the phone's key.
-   Tick *Always allow* and confirm. After a TV reboot the first phone that connects restarts the helper
-   automatically, with no prompt.
+2. Install **FireIME Server** and open it once.
+3. Open FireIME on the phone and tap the TV: the TV shows "Allow USB debugging?" for the phone's key.
+   Tick *Always allow* and confirm. After a TV reboot, opening the app on the phone restarts the engine
+   automatically, with no prompt and nothing to do on the TV.
+
+Bluetooth LE (for phones that are not on the TV's Wi‑Fi) is off by default because it needs a background
+service on the TV; turn it on from the TV app.
 
 ## Client modes
 

@@ -22,7 +22,8 @@ object AdbBootstrap {
             "[ -z \"\$APK\" ] && echo NO_SERVER && exit 1; " +
             "BIN=\$(ls \${APK%/*}/lib/*/libfireimed.so 2>/dev/null | head -n1); " +
             "[ -z \"\$BIN\" ] && echo NO_DAEMON && exit 1; " +
-            "pkill -f libfireimed.so; pkill -f fireime.server.helper; sleep 0.3; " +
+            // pidof matches the process name, not this shell's command line (pkill -f would kill us).
+            "P=\$(pidof libfireimed.so); [ -n \"\$P\" ] && kill \$P; pkill -f 'fireime.server.helpe[r]'; sleep 0.3; " +
             "nohup \$BIN > /data/local/tmp/fireimed.log 2>&1 & sleep 0.3; echo STARTED"
 
     fun launch(ctx: Context, host: String, port: Int = 5555): Result<String> = runCatching {
