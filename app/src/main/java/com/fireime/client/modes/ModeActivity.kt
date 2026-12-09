@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
@@ -237,49 +239,48 @@ abstract class ModeActivity : ComponentActivity() {
         val c = activeSid?.let { conns[it] }
         BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xFF0A0A0E))) {
             val wide = maxWidth > 560.dp
+            // One slim row (40 dp): icons only, single-line chips, so nothing gets clipped and the input area stays big.
             Row(
-                Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 6.dp),
+                Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 // TV / connection menu
                 Box(Modifier.weight(1f)) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).clickable { menuOpen = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(Panel).clickable { menuOpen = true }
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val dot = when (c?.state) { LinkState.CONNECTED -> Good; LinkState.CONNECTING -> Warn; null -> Bad }
-                        Box(Modifier.size(9.dp).clip(RoundedCornerShape(5.dp)).background(dot))
-                        Column(Modifier.widthIn(max = if (wide) 260.dp else 120.dp)) {
-                            Text(if (c == null) "Nessuna TV" else Conn.serverName(activeSid), color = Color.White, fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val sub = when {
-                                c == null -> "Tocca per collegarti"
-                                c.state == LinkState.CONNECTING -> "Collegamento…"
-                                else -> c.transport + if (rtt >= 0 && c.transport != "Bluetooth") " · $rtt ms" else ""
-                            }
-                            Text(sub, color = TextDim, fontSize = 10.sp, maxLines = 1)
+                        Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+                        val name = if (c == null) "Nessuna TV" else Conn.serverName(activeSid)
+                        val sub = when {
+                            c == null || c.state != LinkState.CONNECTED -> null
+                            c.transport == "Bluetooth" -> "BT"
+                            rtt >= 0 -> "$rtt ms"
+                            else -> null
                         }
-                        Icon(Icons.Filled.ExpandMore, null, tint = TextDim, modifier = Modifier.size(18.dp))
+                        Text(name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (sub != null && wide) Text(sub, color = TextDim, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Icon(Icons.Filled.ExpandMore, null, tint = TextDim, modifier = Modifier.size(16.dp))
                     }
                     TvMenu()
                 }
                 if (variants.isNotEmpty()) VariantChip(wide)
                 // Input modes
-                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).padding(2.dp)) {
-                    ModeButton(Icons.Filled.SportsEsports, "Joypad", mode == "pad", wide) { switchTo(GamepadActivity::class.java) }
-                    ModeButton(Icons.Filled.Mouse, "Mouse", mode == "mouse", wide) { switchTo(MouseActivity::class.java) }
-                    ModeButton(Icons.Filled.Keyboard, "Tastiera", mode == "kb", wide) { switchTo(KeyboardActivity::class.java) }
-                    ModeButton(Icons.Filled.MusicNote, "MIDI", mode == "midi", wide) { switchTo(MidiActivity::class.java) }
+                Row(Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(Panel).padding(1.dp)) {
+                    ModeButton(Icons.Filled.SportsEsports, "Joypad", mode == "pad") { switchTo(GamepadActivity::class.java) }
+                    ModeButton(Icons.Filled.Mouse, "Mouse", mode == "mouse") { switchTo(MouseActivity::class.java) }
+                    ModeButton(Icons.Filled.Keyboard, "Tastiera", mode == "kb") { switchTo(KeyboardActivity::class.java) }
+                    ModeButton(Icons.Filled.MusicNote, "MIDI", mode == "midi") { switchTo(MidiActivity::class.java) }
                 }
-                // Keys of the TV remote
-                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF24242F)).padding(2.dp)) {
-                    KeyButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", wide) { tvKey(0x224) }
-                    KeyButton(Icons.Filled.Home, "Home", wide) { tvKey(0x223) }
-                    KeyButton(Icons.Filled.Menu, "Menu", wide) { tvKey(0x40) }
-                    KeyButton(Icons.Filled.PlayArrow, "Play", wide) { tvKey(0xCD) }
+                // Back / Home of the Fire TV remote (Menu and Play/Pause are in the TV menu)
+                Row(Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF24242F)).padding(1.dp)) {
+                    KeyButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro (tasto della TV)") { tvKey(0x224) }
+                    KeyButton(Icons.Filled.Home, "Home (tasto della TV)") { tvKey(0x223) }
                 }
             }
         }
@@ -288,20 +289,19 @@ abstract class ModeActivity : ComponentActivity() {
     @Composable
     private fun VariantChip(wide: Boolean) {
         var open by remember { mutableStateOf(false) }
-        val cur = variants.firstOrNull { it.id == variant } ?: variants.first()
         Box {
+        val cur = variants.firstOrNull { it.id == variant } ?: variants.first()
             Row(
-                Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).clickable { open = true }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                Modifier.height(32.dp).clip(RoundedCornerShape(10.dp)).background(Panel).clickable { open = true }
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(Modifier.widthIn(max = if (wide) 150.dp else 90.dp)) {
-                    Text("Layout", color = TextDim, fontSize = 10.sp, maxLines = 1)
-                    Text(cur.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Icon(Icons.Filled.ExpandMore, null, tint = TextDim, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.Dashboard, "Layout", tint = Accent, modifier = Modifier.size(16.dp))
+                // On narrow screens (portrait) only the icon: the full name is in the dropdown.
+                if (wide) Text(cur.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, softWrap = false)
+                Icon(Icons.Filled.ExpandMore, null, tint = TextDim, modifier = Modifier.size(16.dp))
             }
             DropdownMenu(open, { open = false }, modifier = Modifier.background(Panel).widthIn(min = 300.dp)) {
                 MenuHeader("Layout")
@@ -363,6 +363,18 @@ abstract class ModeActivity : ComponentActivity() {
                 onClick = { openSettings(pair = true) },
             )
             HorizontalDivider(color = PanelHi)
+            MenuHeader("Tasti del telecomando")
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Filled.Menu, null, tint = TextDim) },
+                text = { Text("Menu (opzioni dell'app sulla TV)", color = Color.White, fontSize = 14.sp) },
+                onClick = { menuOpen = false; tvKey(0x40) },
+            )
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = TextDim) },
+                text = { Text("Play / Pausa", color = Color.White, fontSize = 14.sp) },
+                onClick = { menuOpen = false; tvKey(0xCD) },
+            )
+            HorizontalDivider(color = PanelHi)
             MenuExtras()
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Filled.Settings, null, tint = TextDim) },
@@ -381,9 +393,14 @@ abstract class ModeActivity : ComponentActivity() {
         val c = activeSid?.let { conns[it] }
         if (c?.state == LinkState.CONNECTED) return
         val btOff = now >= 0 && BtHid.adapter()?.isEnabled == false
+        val servers by Conn.servers.collectAsState()
+        // Seen on Wi-Fi but not paired over Bluetooth (and no optional ADB engine): input cannot reach the TV.
+        val notPaired = c != null && servers[activeSid]?.bt == null && !Prefs.adbEngine
         val (text, action) = when {
             btOff -> "Bluetooth spento: tocca per attivarlo" to { enableBluetooth() }
             c == null -> "Nessuna TV collegata: tocca per sceglierla o associarla" to { menuOpen = true }
+            notPaired -> "I tasti non arrivano alla TV: il telefono non è associato via Bluetooth. Tocca per associarlo" to
+                { openSettings(pair = true) }
             else -> "Collegamento a ${Conn.serverName(activeSid)}…  (tocca per altre opzioni)" to { menuOpen = true }
         }
         Row(
@@ -391,35 +408,27 @@ abstract class ModeActivity : ComponentActivity() {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (btOff || c == null) Bad else Warn))
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (btOff || c == null || notPaired) Bad else Warn))
             Spacer(Modifier.width(10.dp))
             Text(text, color = Color.White, fontSize = 13.sp)
         }
     }
 
     @Composable
-    private fun ModeButton(icon: ImageVector, label: String, selected: Boolean, wide: Boolean, onClick: () -> Unit) {
-        Column(
-            Modifier.clip(RoundedCornerShape(10.dp)).background(if (selected) Accent else Color.Transparent)
-                .clickable(onClick = onClick).width(if (wide) 58.dp else 38.dp).height(40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(icon, label, tint = if (selected) Color.Black else TextDim, modifier = Modifier.size(20.dp))
-            if (wide) Text(label, color = if (selected) Color.Black else TextDim, fontSize = 9.sp, maxLines = 1)
-        }
+    private fun ModeButton(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+        Box(
+            Modifier.clip(RoundedCornerShape(9.dp)).background(if (selected) Accent else Color.Transparent)
+                .clickable(onClick = onClick).width(36.dp).fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, label, tint = if (selected) Color.Black else TextDim, modifier = Modifier.size(20.dp)) }
     }
 
     @Composable
-    private fun KeyButton(icon: ImageVector, label: String, wide: Boolean, onClick: () -> Unit) {
-        Column(
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).width(if (wide) 54.dp else 38.dp).height(40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
-            if (wide) Text(label, color = TextDim, fontSize = 9.sp, maxLines = 1)
-        }
+    private fun KeyButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+        Box(
+            Modifier.clip(RoundedCornerShape(9.dp)).clickable(onClick = onClick).width(36.dp).fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp)) }
     }
 
     // ------------------------------------------------------------------ menu helpers for modes
