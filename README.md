@@ -5,11 +5,13 @@ Turn Android phones into wireless **gamepads, mice, PC keyboards and MIDI pad gr
 each one becomes its own player with its own virtual devices, so RetroArch (or any app) sees real, separate
 controllers.
 
+One APK (`FireIME.apk`, package `com.fireime`) for both sides: on a TV it opens the receiver, on a phone the controller.
+
 | Module   | Runs on        | What it does |
 |----------|----------------|--------------|
-| `server/native/fireimed.c` | Fire TV | The input engine: native daemon (~2 MB RAM, idle = 0% CPU) doing discovery, UDP input and virtual HID devices |
-| `server` (app) | Fire TV | Ships the daemon, status screen, on-demand MIDI device, optional Bluetooth LE bridge. Nothing runs in background by default |
-| `client` | Phone          | Finds TVs automatically, connects to one or more, and offers 4 touch-optimised input modes |
+| `app/native/fireimed.c` | Fire TV | The input engine: native daemon (~2 MB RAM, idle = 0% CPU) doing discovery, UDP input and virtual HID devices |
+| `app` → `com.fireime.server` | Fire TV | Ships the daemon, status screen, on-demand MIDI device, optional Bluetooth LE bridge. Nothing runs in background by default |
+| `app` → `com.fireime.client` | Phone | Finds TVs automatically, connects to one or more, and offers 4 touch-optimised input modes |
 | `protocol` | shared       | Tiny binary datagram protocol used by both |
 
 ## How the input reaches other apps
@@ -38,7 +40,7 @@ Every phone gets its own devices (created on first use), and keeps the same play
 ### One-time setup on the TV
 
 1. *Settings → My Fire TV → Developer options*: enable **ADB debugging** (and *Apps from unknown sources*).
-2. Install **FireIME Server** and open it once.
+2. Install the same **FireIME** APK on the TV and open it once (on a TV it opens the receiver screen).
 3. Open FireIME on the phone and tap the TV: the TV shows "Allow USB debugging?" for the phone's key.
    Tick *Always allow* and confirm. After a TV reboot, opening the app on the phone restarts the engine
    automatically, with no prompt and nothing to do on the TV.
@@ -61,11 +63,11 @@ The top bar of every mode switches TV (when connected to several), sends Back/Ho
 
 ## Building
 
-CI builds both APKs on every push to `main` and publishes them in the rolling
+CI builds the single APK (`FireIME.apk`, same file for phone and TV) on every push to `main` and publishes it in the rolling
 [`latest` release](../../releases/tag/latest). APKs are signed with the shared debug key committed in
 `debug.p12` (so updates install over previous builds) unless the `FIREIME_KEYSTORE_B64` /
 `FIREIME_KS_PASS` secrets are configured.
 
 ```
-gradle :server:assembleRelease :client:assembleRelease
+gradle :app:assembleRelease
 ```

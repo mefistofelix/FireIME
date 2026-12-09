@@ -8,11 +8,14 @@ import com.fireime.client.modes.KeyboardActivity
 import com.fireime.client.modes.MidiActivity
 import com.fireime.client.modes.MouseActivity
 
-/** Launcher entry: opens straight on the last used input screen. */
+/**
+ * Launcher entry of the single FireIME APK: on a TV it opens the receiver status screen,
+ * on a phone it opens straight on the last used input screen.
+ */
 class LaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val cls = when (Prefs.lastMode) {
+        val cls = if (App.isTv(this)) com.fireime.server.MainActivity::class.java else when (Prefs.lastMode) {
             "mouse" -> MouseActivity::class.java
             "kb" -> KeyboardActivity::class.java
             "midi" -> MidiActivity::class.java

@@ -7,7 +7,7 @@ import dadb.Dadb
 import java.io.File
 
 /**
- * Starts `fireimed` (the native input daemon shipped inside the FireIME Server APK) on a
+ * Starts `fireimed` (the native input daemon shipped inside the FireIME APK) on a
  * Fire TV through ADB over Wi-Fi.
  *
  * Fire OS refuses ADB connections from apps on the TV itself, so the phone does it.
@@ -18,7 +18,7 @@ object AdbBootstrap {
     private const val TAG = "FireIME.Adb"
 
     private const val CMD =
-        "APK=\$(pm path com.fireime.server | head -n1 | cut -d: -f2); " +
+        "APK=\$(pm path com.fireime | head -n1 | cut -d: -f2); " +
             "[ -z \"\$APK\" ] && echo NO_SERVER && exit 1; " +
             "BIN=\$(ls \${APK%/*}/lib/*/libfireimed.so 2>/dev/null | head -n1); " +
             "[ -z \"\$BIN\" ] && echo NO_DAEMON && exit 1; " +

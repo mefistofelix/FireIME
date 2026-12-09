@@ -1,4 +1,4 @@
-name: Build APKs
+name: Build APK
 
 on:
   push:
@@ -37,27 +37,26 @@ jobs:
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          OUT=server/src/main/jniLibs
+          OUT=app/src/main/jniLibs
           mkdir -p $OUT/armeabi-v7a $OUT/arm64-v8a
           CFLAGS="-O2 -Wall -Wextra -Wno-unused-parameter -s -fPIE -pie"
-          $TC/armv7a-linux-androideabi21-clang $CFLAGS -o $OUT/armeabi-v7a/libfireimed.so server/native/fireimed.c
-          $TC/aarch64-linux-android21-clang $CFLAGS -o $OUT/arm64-v8a/libfireimed.so server/native/fireimed.c
+          $TC/armv7a-linux-androideabi21-clang $CFLAGS -o $OUT/armeabi-v7a/libfireimed.so app/native/fireimed.c
+          $TC/aarch64-linux-android21-clang $CFLAGS -o $OUT/arm64-v8a/libfireimed.so app/native/fireimed.c
           ls -la $OUT/*/
 
       - name: Build
         env:
           FIREIME_KS_PASS: ${{ secrets.FIREIME_KS_PASS }}
-        run: gradle --no-daemon :server:assembleRelease :client:assembleRelease
+        run: gradle --no-daemon :app:assembleRelease
 
       - name: Collect APKs
         run: |
           mkdir -p out
-          cp server/build/outputs/apk/release/server-release.apk out/FireIME-Server.apk
-          cp client/build/outputs/apk/release/client-release.apk out/FireIME-Client.apk
+          cp app/build/outputs/apk/release/app-release.apk out/FireIME.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FireIME-apks
+          name: FireIME-apk
           path: out/*.apk
 
       - name: Publish rolling "latest" release

@@ -13,8 +13,32 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        val tv = isTv(this)
+        // The Wi-Fi MIDI device only makes sense on the TV: hide it from the phone's own MIDI apps.
+        setComponent(this, com.fireime.server.MidiService::class.java, tv)
+        if (tv) return // TV side: nothing of the controller (discovery, Bluetooth HID) must run here
         Haptics.init(this)
         Conn.init(this)
+    }
+
+    companion object {
+        /** True on Fire TV / Android TV: the same APK then acts as the receiver. */
+        fun isTv(ctx: Context): Boolean {
+            val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as android.app.UiModeManager
+            val pm = ctx.packageManager
+            return ui.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+                pm.hasSystemFeature("android.software.leanback") ||
+                pm.hasSystemFeature("amazon.hardware.fire_tv")
+        }
+
+        private fun setComponent(ctx: Context, cls: Class<*>, on: Boolean) {
+            val pm = ctx.packageManager
+            val cn = android.content.ComponentName(ctx, cls)
+            val want = if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            if (pm.getComponentEnabledSetting(cn) != want)
+                pm.setComponentEnabledSetting(cn, want, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
     }
 }
 

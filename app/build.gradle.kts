@@ -11,7 +11,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.fireime.client"
+        applicationId = "com.fireime"
         minSdk = 26
         targetSdk = 35
         versionCode = ciVersionCode
@@ -52,7 +52,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**") } }
+    packaging {
+        resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**") }
+        // fireimed is an executable shipped as lib*.so: it must be extracted to disk to be run.
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {

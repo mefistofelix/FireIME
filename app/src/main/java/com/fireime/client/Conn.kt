@@ -304,7 +304,7 @@ object Conn : LinkListener {
                 .onFailure { e ->
                     helperAttempt[sid] = System.currentTimeMillis()
                     val why = e.message ?: e.javaClass.simpleName
-                    val hint = if (why.contains("NO_SERVER")) "Sulla TV manca l'app FireIME Server."
+                    val hint = if (why.contains("NO_SERVER")) "Sulla TV manca l'app FireIME."
                     else "Attiva sulla TV: Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB."
                     helperStatus.update { it + (sid to "Impossibile avviare il motore ($why). $hint Tocca per riprovare.") }
                 }

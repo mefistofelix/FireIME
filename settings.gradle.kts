@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "FireIME"
-include(":protocol", ":server", ":client")
+include(":protocol", ":app")
