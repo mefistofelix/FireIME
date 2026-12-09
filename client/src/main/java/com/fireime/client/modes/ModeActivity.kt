@@ -103,8 +103,27 @@ val AppColors = darkColorScheme(primary = Accent, background = Bg, surface = Pan
  * Base for the full-screen input modes: immersive, screen kept on, shared top bar with
  * the TV menu (TVs, pairing, settings), the mode switcher and the TV's own keys.
  */
+/** A layout offered inside an input screen. */
+data class Variant(val id: String, val label: String, val desc: String)
+
 abstract class ModeActivity : ComponentActivity() {
     abstract val mode: String
+
+    /** Layouts this screen offers (shown as a chip in the top bar). */
+    open val variants: List<Variant> = emptyList()
+    var variant by mutableStateOf("")
+        private set
+
+    /** Called on start and whenever the user picks another layout. */
+    open fun onVariantChanged(v: String) {}
+
+    private fun pickVariant(v: String) {
+        if (v == variant) return
+        releaseAll()
+        variant = v
+        Prefs.setVariant(mode, v)
+        onVariantChanged(v)
+    }
 
     private var wifiLock: WifiManager.WifiLock? = null
     private var menuOpen by mutableStateOf(false)
@@ -120,6 +139,8 @@ abstract class ModeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.lastMode = mode
+        variant = Prefs.variant(mode)?.takeIf { v -> variants.any { it.id == v } } ?: variants.firstOrNull()?.id ?: ""
+        onVariantChanged(variant)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Deliver touch events as soon as they arrive instead of batching them per frame.
         if (Build.VERSION.SDK_INT >= 30) window.decorView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
@@ -245,6 +266,7 @@ abstract class ModeActivity : ComponentActivity() {
                     }
                     TvMenu()
                 }
+                if (variants.isNotEmpty()) VariantChip(wide)
                 // Input modes
                 Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).padding(2.dp)) {
                     ModeButton(Icons.Filled.SportsEsports, "Joypad", mode == "pad", wide) { switchTo(GamepadActivity::class.java) }
@@ -259,6 +281,40 @@ abstract class ModeActivity : ComponentActivity() {
                     KeyButton(Icons.Filled.Menu, "Menu", wide) { tvKey(0x40) }
                     KeyButton(Icons.Filled.PlayArrow, "Play", wide) { tvKey(0xCD) }
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun VariantChip(wide: Boolean) {
+        var open by remember { mutableStateOf(false) }
+        val cur = variants.firstOrNull { it.id == variant } ?: variants.first()
+        Box {
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).clickable { open = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Column(Modifier.widthIn(max = if (wide) 150.dp else 90.dp)) {
+                    Text("Layout", color = TextDim, fontSize = 10.sp, maxLines = 1)
+                    Text(cur.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Filled.ExpandMore, null, tint = TextDim, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(open, { open = false }, modifier = Modifier.background(Panel).widthIn(min = 300.dp)) {
+                MenuHeader("Layout")
+                for (v in variants) DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(v.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(v.desc, color = TextDim, fontSize = 11.sp)
+                        }
+                    },
+                    trailingIcon = { if (v.id == variant) Icon(Icons.Filled.Check, null, tint = Accent) },
+                    onClick = { open = false; pickVariant(v.id) },
+                )
             }
         }
     }

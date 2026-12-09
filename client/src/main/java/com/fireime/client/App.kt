@@ -65,6 +65,35 @@ object Prefs {
     var lastMode: String
         get() = p.getString("last_mode", "pad")!!
         set(v) = p.edit().putString("last_mode", v).apply()
+    /** Layout chosen inside each input screen (e.g. joypad "classic" / "racing" / "arcade"). */
+    fun variant(mode: String): String? = p.getString("variant_$mode", null)
+    fun setVariant(mode: String, v: String) = p.edit().putString("variant_$mode", v).apply()
+    /** Racing layout: steer by tilting the phone (else with the thumb). */
+    var padTilt: Boolean
+        get() = p.getBoolean("pad_tilt", true)
+        set(v) = p.edit().putBoolean("pad_tilt", v).apply()
+    /** Degrees of tilt for full steering lock. */
+    var padTiltAngle: Float
+        get() = p.getFloat("pad_tilt_angle", 30f)
+        set(v) = p.edit().putFloat("pad_tilt_angle", v).apply()
+    var padTiltInvert: Boolean
+        get() = p.getBoolean("pad_tilt_invert", false)
+        set(v) = p.edit().putBoolean("pad_tilt_invert", v).apply()
+    /** Racing pedals send A/B instead of the analog triggers R2/L2. */
+    var padPedalsAB: Boolean
+        get() = p.getBoolean("pad_pedals_ab", false)
+        set(v) = p.edit().putBoolean("pad_pedals_ab", v).apply()
+    /** Racing steering also presses d-pad left/right (retro games). */
+    var padSteerDpad: Boolean
+        get() = p.getBoolean("pad_steer_dpad", false)
+        set(v) = p.edit().putBoolean("pad_steer_dpad", v).apply()
+    /** Arcade d-pad also moves the left stick. */
+    var padDpadStick: Boolean
+        get() = p.getBoolean("pad_dpad_stick", false)
+        set(v) = p.edit().putBoolean("pad_dpad_stick", v).apply()
+    var midiPianoRows: Int
+        get() = p.getInt("midi_piano_rows", 2)
+        set(v) = p.edit().putInt("midi_piano_rows", v).apply()
     /** Optional native engine started over ADB (rumble, Wi-Fi input). Off: nothing to enable on the TV. */
     var adbEngine: Boolean
         get() = p.getBoolean("adb_engine", false)

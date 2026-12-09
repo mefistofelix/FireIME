@@ -55,4 +55,48 @@ object HidKeys {
         listOf(k("Ctrl", LCTRL, 1.25f), k("Win", LGUI, 1.25f), k("Alt", LALT, 1.25f), k("", SPACE, 5.75f),
             k("AltGr", RALT, 1.25f), k("Ctrl", RCTRL, 1.25f), k("◀", LEFT), k("▼", DOWN), k("▶", RIGHT)),
     )
+
+    private fun letters(s: String) = s.map { k(it.toString(), 0x04 + (it - 'a')) }
+    private fun digits(s: String) = s.map { c -> val i = if (c == '0') 9 else c - '1'; k(c.toString(), 0x1E + i, s = "!@#$%^&*()"[i].toString()) }
+    private val gap = Key("", 0, 0.5f)
+
+    /** Bigger keys: no F-row and no navigation cluster. */
+    val compact: List<List<Key>> = listOf(
+        listOf(k("Esc", ESC)) + digits("1234567890") + listOf(k("⌫", BKSP, 1.5f)),
+        listOf(k("Tab", TAB, 1.5f)) + letters("qwertyuiop") + listOf(k("-", 0x2D, s = "_")),
+        listOf(k("Caps", CAPS, 1.5f)) + letters("asdfghjkl") + listOf(k("Invio", ENTER, 2f)),
+        listOf(k("Shift", LSHIFT, 1.5f)) + letters("zxcvbnm") +
+            listOf(k(",", 0x36, s = "<"), k(".", 0x37, s = ">"), k("/", 0x38, s = "?"), k("▲", UP)),
+        listOf(k("Ctrl", LCTRL, 1.25f), k("Alt", LALT, 1.25f), k("", SPACE, 6f), k("Canc", DEL), k("◀", LEFT), k("▼", DOWN), k("▶", RIGHT)),
+    )
+
+    /** PC games: WASD block with the keys games use most (modifiers act as plain held keys). */
+    val game: List<List<Key>> = listOf(
+        listOf(k("Esc", ESC)) + digits("123456"),
+        listOf(k("Tab", TAB)) + letters("qwerty"),
+        listOf(k("Shift", LSHIFT)) + letters("asdfgh"),
+        listOf(k("Ctrl", LCTRL)) + letters("zxcvbm"),
+        listOf(k("Alt", LALT), k("Spazio", SPACE, 4f), k("Invio", ENTER, 2f)),
+    )
+
+    /** Function keys, navigation cluster and number pad. */
+    val num: List<List<Key>> = listOf(
+        listOf(k("F1", F1), k("F2", F1 + 1), k("F3", F1 + 2), gap, k("Ins", INSERT), k("Home", HOME), k("PgUp", PGUP), gap,
+            k("⌫", BKSP), k("/", 0x54), k("*", 0x55), k("−", 0x56)),
+        listOf(k("F4", F1 + 3), k("F5", F1 + 4), k("F6", F1 + 5), gap, k("Canc", DEL), k("End", END), k("PgDn", PGDN), gap,
+            k("7", 0x24), k("8", 0x25), k("9", 0x26), k("+", 0x57)),
+        listOf(k("F7", F1 + 6), k("F8", F1 + 7), k("F9", F1 + 8), gap, Key("", 0, 3f), gap,
+            k("4", 0x21), k("5", 0x22), k("6", 0x23), k("Tab", TAB)),
+        listOf(k("F10", F1 + 9), k("F11", F1 + 10), k("F12", F1 + 11), gap, Key("", 0, 1f), k("▲", UP), Key("", 0, 1f), gap,
+            k("1", 0x1E), k("2", 0x1F), k("3", 0x20), k("Esc", ESC)),
+        listOf(k("Ctrl", LCTRL), k("Alt", LALT), k("Shift", LSHIFT), gap, k("◀", LEFT), k("▼", DOWN), k("▶", RIGHT), gap,
+            k("0", 0x27, 2f), k(".", 0x37), k("Invio", ENTER)),
+    )
+
+    fun layout(variant: String) = when (variant) {
+        "compact" -> compact
+        "game" -> game
+        "num" -> num
+        else -> rows
+    }
 }
