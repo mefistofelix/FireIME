@@ -61,14 +61,35 @@ class MouseActivity : ModeActivity(), SensorEventListener {
         val sm = sensors ?: (getSystemService(Context.SENSOR_SERVICE) as SensorManager).also { sensors = it }
         val want = resumed && mouse.variant == "air"
         if (want && !sensorOn) {
-            sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensorOn = sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            // Gyroscope when present; otherwise compass + accelerometer (e.g. Galaxy A16 has no gyroscope).
+            val s = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                ?: sm.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+                ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            airSource = when (s?.type) {
+                Sensor.TYPE_GYROSCOPE -> "giroscopio"
+                null -> ""
+                else -> "bussola (il telefono non ha giroscopio: meno preciso)"
+            }
+            s?.let { sensorOn = sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         } else if (!want && sensorOn) {
             sm.unregisterListener(this)
             sensorOn = false
         }
     }
 
-    override fun onSensorChanged(e: SensorEvent) = mouse.gyro(e.values[0], e.values[1], e.values[2], e.timestamp)
+    /** Which sensor drives the air mouse ("" = none available). */
+    var airSource by androidx.compose.runtime.mutableStateOf("?")
+        private set
+
+    private val rot = FloatArray(9)
+    private val ori = FloatArray(3)
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { mouse.gyro(e.values[0], e.values[1], e.values[2], e.timestamp); return }
+        SensorManager.getRotationMatrixFromVector(rot, e.values)
+        SensorManager.getOrientation(rot, ori)
+        mouse.orientation(ori[0], ori[1])
+    }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun releaseAll() = mouse.reset()
@@ -76,6 +97,7 @@ class MouseActivity : ModeActivity(), SensorEventListener {
     @Composable
     override fun MenuExtras() {
         MenuHeader("Mouse")
+        if (variant == "air") MenuHeader("Movimento: " + airSource.ifEmpty { "nessun sensore disponibile" })
         if (variant != "remote") MenuSlider("Velocità", Prefs.mouseSpeed, 0.5f..4f) { Prefs.mouseSpeed = it }
         MenuSwitch("Vibrazione ai click", Prefs.hapticKeys) { Prefs.hapticKeys = it }
     }
@@ -316,7 +338,7 @@ class MouseController {
             Zone.RIGHT -> releaseButton(2)
             Zone.MIDDLE -> releaseButton(4)
             Zone.MEDIA -> Conn.send(Msg.Consumer(0))
-            Zone.FREEZE -> lastGyroT = 0
+            Zone.FREEZE -> { lastGyroT = 0; oriAz = Float.NaN }
             Zone.NAV -> if (ptr.steps == 0 && ptr.moved < h * 0.05f) {
                 Haptics.tick()
                 if (now - ptr.t0 > 600) { Conn.send(Msg.Consumer(0x40)); Conn.send(Msg.Consumer(0)) } // long press: menu
@@ -352,6 +374,33 @@ class MouseController {
         if (System.currentTimeMillis() < gyroMuteUntil) return // a click must not nudge the pointer
         val k = 900f * Prefs.mouseSpeed * dt
         move(-z, -x, k)
+    }
+
+    // Phones without gyroscope (e.g. Galaxy A16): absolute heading from compass + accelerometer.
+    private var oriAz = Float.NaN
+    private var oriPitch = 0f
+    private var oriAnchorAz = 0f
+    private var oriAnchorPitch = 0f
+
+    private fun wrap(a: Float): Float {
+        var v = a
+        while (v > Math.PI) v -= (2 * Math.PI).toFloat()
+        while (v < -Math.PI) v += (2 * Math.PI).toFloat()
+        return v
+    }
+
+    /** Orientation fallback: azimuth/pitch in radians, smoothed, with a small dead band against compass jitter. */
+    fun orientation(az: Float, pitch: Float) {
+        if (variant != "air" || ptrs.values.any { it.zone == Zone.FREEZE }) { oriAz = Float.NaN; return }
+        if (oriAz.isNaN()) { oriAz = az; oriPitch = pitch; oriAnchorAz = az; oriAnchorPitch = pitch; return }
+        oriAz = wrap(oriAz + 0.3f * wrap(az - oriAz))
+        oriPitch += 0.3f * (pitch - oriPitch)
+        val dAz = wrap(oriAz - oriAnchorAz)
+        val dPitch = oriPitch - oriAnchorPitch
+        if (kotlin.math.hypot(dAz, dPitch) < 0.004f) return
+        oriAnchorAz = oriAz; oriAnchorPitch = oriPitch
+        if (System.currentTimeMillis() < gyroMuteUntil) return
+        move(dAz, dPitch, 900f * Prefs.mouseSpeed)
     }
 
     fun reset() {
