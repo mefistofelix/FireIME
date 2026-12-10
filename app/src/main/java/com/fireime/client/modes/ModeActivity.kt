@@ -396,10 +396,14 @@ abstract class ModeActivity : ComponentActivity() {
         val servers by Conn.servers.collectAsState()
         // Seen on Wi-Fi but not paired over Bluetooth (and no optional ADB engine): input cannot reach the TV.
         val notPaired = c != null && servers[activeSid]?.bt == null && !Prefs.adbEngine
+        val helper by Conn.helperStatus.collectAsState()
+        val wifiMsg = if (Prefs.adbEngine) activeSid?.let { helper[it] } else null
         val (text, action) = when {
-            btOff -> "Bluetooth spento: tocca per attivarlo" to { enableBluetooth() }
             c == null -> "Nessuna TV collegata: tocca per sceglierla o associarla" to { menuOpen = true }
-            notPaired -> "I tasti non arrivano alla TV: il telefono non è associato via Bluetooth. Tocca per associarlo" to
+            // Wi-Fi engine status (starting / TV asks to allow debugging / ADB off): tap retries.
+            wifiMsg != null -> "Wi-Fi: $wifiMsg" to { activeSid?.let { Conn.maybeStartHelper(it, force = true) }; Unit }
+            btOff && servers[activeSid]?.bt != null -> "Bluetooth spento: tocca per attivarlo" to { enableBluetooth() }
+            notPaired -> "I tasti non arrivano alla TV: attiva «Input via Wi-Fi» nelle impostazioni o associa il telefono via Bluetooth" to
                 { openSettings(pair = true) }
             else -> "Collegamento a ${Conn.serverName(activeSid)}…  (tocca per altre opzioni)" to { menuOpen = true }
         }

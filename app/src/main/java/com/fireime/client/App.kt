@@ -118,9 +118,9 @@ object Prefs {
     var midiPianoRows: Int
         get() = p.getInt("midi_piano_rows", 2)
         set(v) = p.edit().putInt("midi_piano_rows", v).apply()
-    /** Optional native engine started over ADB (rumble, Wi-Fi input). Off: nothing to enable on the TV. */
+    /** Wi-Fi input: native engine started over ADB (needs ADB debugging on the TV). Bluetooth works without it. */
     var adbEngine: Boolean
-        get() = p.getBoolean("adb_engine", false)
+        get() = p.getBoolean("adb_engine", true)
         set(v) = p.edit().putBoolean("adb_engine", v).apply()
     /** Bluetooth addresses of TVs that connected to us as HID host. */
     val btHosts: Set<String> get() = p.getStringSet("bt_hosts", emptySet())!!

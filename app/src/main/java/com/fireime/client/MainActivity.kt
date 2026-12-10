@@ -189,7 +189,7 @@ class MainActivity : ComponentActivity() {
             Text("Velocità mouse: ${"%.1f".format(speed)}", color = Color.White, fontSize = 14.sp)
             Slider(value = speed, onValueChange = { speed = it; Prefs.mouseSpeed = it }, valueRange = 0.5f..4f)
             var adb by remember { mutableStateOf(Prefs.adbEngine) }
-            SettingSwitch("Motore avanzato via Wi-Fi (richiede Debug ADB sulla TV; aggiunge rumble)", adb) {
+            SettingSwitch("Input via Wi-Fi (richiede Debug ADB attivo sulla TV; aggiunge rumble e stick analogici veri)", adb) {
                 adb = it; Prefs.adbEngine = it
             }
             Spacer(Modifier.height(24.dp))
