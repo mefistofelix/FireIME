@@ -129,6 +129,8 @@ class MouseController {
         var anchor = start
         var media = -1
         var steps = 0
+        /** Touchpad: the cursor starts moving only once the finger left the tap slop. */
+        var tracking = false
     }
 
     private class Media(val label: String, val usage: Int) { var rect = Rect.Zero }
@@ -219,10 +221,15 @@ class MouseController {
     private fun send(dx: Int = 0, dy: Int = 0, wheel: Int = 0, pan: Int = 0) =
         Conn.send(Msg.Mouse(buttons, dx, dy, wheel, pan))
 
+    private val clickHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Finger travel (px, ~10 dp) below which a touch is a tap and does not move the cursor. */
+    private val tapSlop get() = min(w, h) * 0.03f
+
     private fun click(mask: Int) {
         Haptics.tick()
+        // Hold the button ~40 ms: a zero-length press can be dropped by the TV (e.g. while the pointer is hidden).
         Conn.send(Msg.Mouse(buttons or mask, 0, 0, 0, 0))
-        Conn.send(Msg.Mouse(buttons, 0, 0, 0, 0))
+        clickHandler.postDelayed({ Conn.send(Msg.Mouse(buttons, 0, 0, 0, 0)) }, 40)
     }
 
     private fun keyTap(usage: Int) {
@@ -291,7 +298,8 @@ class MouseController {
                 Zone.PAD -> {
                     gestureMoved = maxOf(gestureMoved, ptr.moved)
                     val pads = ptrs.values.filter { it.zone == Zone.PAD }
-                    if (pads.size == 1) {
+                    if (pads.size == 1 && !ptr.tracking && ptr.moved >= tapSlop) ptr.tracking = true
+                    if (pads.size == 1 && ptr.tracking) {
                         val speed = hypot(d.x, d.y) / dt
                         move(d.x, d.y, Prefs.mouseSpeed * (1f + min(speed, 4f) * 0.55f))
                     } else if (pads.size >= 2 && pads.first() === ptr) {
@@ -346,7 +354,8 @@ class MouseController {
                 lastArrow = HidKeys.ENTER; lastArrowT = now
             }
             Zone.PAD -> if (ptrs.values.none { it.zone == Zone.PAD }) {
-                val quick = now - gestureStart < 220 && gestureMoved < h * 0.02f
+                // Laptop-style tap: short and still (within the slop) = click; anything else was a cursor move.
+                val quick = now - gestureStart < 300 && gestureMoved < tapSlop
                 if (dragHeld) {
                     dragHeld = false
                     send()
