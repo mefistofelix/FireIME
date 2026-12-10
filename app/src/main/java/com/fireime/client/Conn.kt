@@ -159,14 +159,47 @@ object Conn : LinkListener {
     }
 
     private fun recompute(sid: String) {
-        val l = links[sid]
+        val l = links[sid]?.takeIf { Prefs.adbEngine }
+        val wifiUp = l?.connected == true
+        val btUp = Prefs.useBt && btConnected(sid)
         val c = when {
-            l?.connected == true -> players[sid].let { Connection(sid, LinkState.CONNECTED, l.transport, it?.first ?: 0, it?.second ?: 0) }
-            btConnected(sid) -> Connection(sid, LinkState.CONNECTED, "Bluetooth")
-            sid in wanted -> Connection(sid, LinkState.CONNECTING, if (servers.value[sid]?.bt != null) "Bluetooth" else l?.transport ?: "Wi-Fi")
+            // Label = the path input actually takes (see send()).
+            btUp && (Prefs.preferBt || !wifiUp) -> Connection(sid, LinkState.CONNECTED, "Bluetooth")
+            wifiUp -> players[sid].let { Connection(sid, LinkState.CONNECTED, l!!.transport, it?.first ?: 0, it?.second ?: 0) }
+            sid in wanted -> Connection(sid, LinkState.CONNECTING,
+                if (servers.value[sid]?.bt != null && Prefs.useBt && (Prefs.preferBt || !Prefs.adbEngine)) "Bluetooth" else l?.transport ?: "Wi-Fi")
             else -> null
         }
         connections.update { if (c == null) it - sid else it + (sid to c) }
+    }
+
+    /** Wi-Fi switch on the phone: off closes the links to the engine (MIDI still goes over Wi-Fi). */
+    fun setWifi(on: Boolean) {
+        Prefs.adbEngine = on
+        if (!on) {
+            for (sid in links.keys.toList()) links.remove(sid)?.close()
+            helperStatus.value = emptyMap()
+        } else for (sid in wanted) {
+            openLink(sid)
+            val s = servers.value[sid]
+            if (s != null && !s.daemonOnline() && s.ip != null) maybeStartHelper(sid, force = true)
+        }
+        for (sid in servers.value.keys) recompute(sid)
+    }
+
+    /** Bluetooth switch on the phone: off leaves the TV as controller. */
+    fun setBt(on: Boolean) {
+        Prefs.useBt = on
+        if (on) {
+            BtHid.start()
+            active.value?.let { sid -> servers.value[sid]?.bt?.let { BtHid.connect(it) } }
+        } else BtHid.stop()
+        for (sid in servers.value.keys) recompute(sid)
+    }
+
+    fun setPreferBt(on: Boolean) {
+        Prefs.preferBt = on
+        for (sid in servers.value.keys) recompute(sid)
     }
 
     private val ticker = object : Runnable {
@@ -190,14 +223,15 @@ object Conn : LinkListener {
 
     fun send(msg: Msg) {
         val sid = active.value
-        val l = sid?.let { links[it] }
-        if (l == null || !l.connected) {
-            // No native engine: keys/mouse/pad go as Bluetooth HID, MIDI straight to the TV app.
+        val l = sid?.let { links[it] }?.takeIf { it.connected && Prefs.adbEngine }
+        // Bluetooth when it is the only path, or when preferred and connected; MIDI always over Wi-Fi.
+        val bt = msg !is Msg.Midi && Prefs.useBt && BtHid.host.value != null && (l == null || Prefs.preferBt)
+        if (l == null || bt) {
             if (msg is Msg.Midi) {
                 val ip = sid?.let { servers.value[it]?.ip } ?: return
                 MidiDirect.send(ip, msg.data)
                 if (msg.data.isNotEmpty() && (msg.data[0].toInt() and 0xF0) == 0x80) MidiDirect.send(ip, msg.data)
-            } else BtHid.send(msg)
+            } else if (Prefs.useBt) BtHid.send(msg)
             return
         }
         l.send(msg)
@@ -245,6 +279,7 @@ object Conn : LinkListener {
     fun serverName(sid: String?): String = sid?.let { servers.value[it]?.name } ?: "—"
 
     private fun openLink(sid: String) {
+        if (!Prefs.adbEngine) return
         if (links[sid]?.closed == false) return
         val s = servers.value[sid] ?: return
         val link = when {
@@ -307,6 +342,7 @@ object Conn : LinkListener {
                     helperAttempt[sid] = System.currentTimeMillis()
                     val why = e.message ?: e.javaClass.simpleName
                     val hint = if (why.contains("NO_SERVER")) "Sulla TV manca l'app FireIME."
+                    else if (why.contains("WIFI_OFF")) "Il Wi-Fi è disattivato nell'app FireIME sulla TV."
                     else "Attiva sulla TV: Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB."
                     helperStatus.update { it + (sid to "Impossibile avviare il motore ($why). $hint Tocca per riprovare.") }
                 }

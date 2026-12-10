@@ -363,6 +363,11 @@ abstract class ModeActivity : ComponentActivity() {
                 onClick = { openSettings(pair = true) },
             )
             HorizontalDivider(color = PanelHi)
+            MenuHeader("Collegamento")
+            MenuSwitch("Wi-Fi (stick analogici, rumble)", Prefs.adbEngine) { Conn.setWifi(it) }
+            MenuSwitch("Bluetooth", Prefs.useBt) { Conn.setBt(it) }
+            MenuSwitch("Preferisci Bluetooth se ci sono entrambi", Prefs.preferBt) { Conn.setPreferBt(it) }
+            HorizontalDivider(color = PanelHi)
             MenuHeader("Tasti del telecomando")
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Filled.Menu, null, tint = TextDim) },
@@ -402,7 +407,7 @@ abstract class ModeActivity : ComponentActivity() {
             c == null -> "Nessuna TV collegata: tocca per sceglierla o associarla" to { menuOpen = true }
             // Wi-Fi engine status (starting / TV asks to allow debugging / ADB off): tap retries.
             wifiMsg != null -> "Wi-Fi: $wifiMsg" to { activeSid?.let { Conn.maybeStartHelper(it, force = true) }; Unit }
-            btOff && servers[activeSid]?.bt != null -> "Bluetooth spento: tocca per attivarlo" to { enableBluetooth() }
+            btOff && Prefs.useBt && servers[activeSid]?.bt != null -> "Bluetooth spento: tocca per attivarlo" to { enableBluetooth() }
             notPaired -> "I tasti non arrivano alla TV: attiva «Input via Wi-Fi» nelle impostazioni o associa il telefono via Bluetooth" to
                 { openSettings(pair = true) }
             else -> "Collegamento a ${Conn.serverName(activeSid)}…  (tocca per altre opzioni)" to { menuOpen = true }

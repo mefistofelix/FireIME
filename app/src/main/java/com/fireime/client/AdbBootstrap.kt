@@ -27,6 +27,8 @@ object AdbBootstrap {
             "[ -z \"\$APK\" ] && echo NO_SERVER && exit 1; " +
             "BIN=\$(ls \${APK%/*}/lib/*/libfireimed.so 2>/dev/null | head -n1); " +
             "[ -z \"\$BIN\" ] && echo NO_DAEMON && exit 1; " +
+            // Wi-Fi switched off in the TV app: do not start the engine.
+            "case \"\$(content query --uri content://com.fireime.state/flags 2>/dev/null)\" in *wifi=0*) echo WIFI_OFF; exit 1;; esac; " +
             // pidof matches the process name, not this shell's command line (pkill -f would kill us).
             "P=\$(pidof libfireimed.so); " +
             // Already running (started by another phone): leave it alone, its players stay connected.

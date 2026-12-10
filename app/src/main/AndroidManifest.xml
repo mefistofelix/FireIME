@@ -107,5 +107,18 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name="com.fireime.server.ServerState$Guard"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Read over ADB by the engine bootstrap: is Wi-Fi accepted on this TV? -->
+        <provider
+            android:name="com.fireime.server.ServerState$Provider"
+            android:authorities="com.fireime.state"
+            android:exported="true" />
     </application>
 </manifest>

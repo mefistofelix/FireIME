@@ -187,9 +187,16 @@ class MainActivity : ComponentActivity() {
             var speed by remember { mutableStateOf(Prefs.mouseSpeed) }
             Text("Velocità mouse: ${"%.1f".format(speed)}", color = Color.White, fontSize = 14.sp)
             Slider(value = speed, onValueChange = { speed = it; Prefs.mouseSpeed = it }, valueRange = 0.5f..4f)
-            var adb by remember { mutableStateOf(Prefs.adbEngine) }
-            SettingSwitch("Input via Wi-Fi (richiede Debug ADB attivo sulla TV; aggiunge rumble e stick analogici veri)", adb) {
-                adb = it; Prefs.adbEngine = it
+            Section("Collegamento")
+            var wifi by remember { mutableStateOf(Prefs.adbEngine) }
+            SettingSwitch("Wi-Fi (serve il Debug ADB attivo sulla TV, una volta sola; stick analogici veri e rumble)", wifi) {
+                wifi = it; Conn.setWifi(it)
+            }
+            var bt by remember { mutableStateOf(Prefs.useBt) }
+            SettingSwitch("Bluetooth (telefono come controller, nessun ADB)", bt) { bt = it; Conn.setBt(it) }
+            var prefBt by remember { mutableStateOf(Prefs.preferBt) }
+            SettingSwitch("Se sono collegati entrambi, usa il Bluetooth (altrimenti il Wi-Fi)", prefBt) {
+                prefBt = it; Conn.setPreferBt(it)
             }
             Spacer(Modifier.height(24.dp))
         }

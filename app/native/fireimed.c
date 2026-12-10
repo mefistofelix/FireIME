@@ -33,7 +33,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DAEMON_VERSION 2
+#define DAEMON_VERSION 3
 #define PROTO_VERSION 2
 #define DISCOVERY_PORT 41234
 #define INPUT_PORT 41235
@@ -497,6 +497,12 @@ static void on_discovery(void) {
     for (;;) {
         ssize_t n = recvfrom(disc_sock, buf, sizeof(buf), MSG_DONTWAIT, (struct sockaddr *)&from, &alen);
         if (n < 0) return;
+        /* Wi-Fi turned off in the TV app: quit (only from the TV itself). Virtual devices go with us. */
+        if (n >= 12 && !memcmp(buf, "FIREIME-QUIT", 12) && from.ss_family == AF_INET &&
+            ((struct sockaddr_in *)&from)->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+            logf_("quit requested by the TV app (Wi-Fi disabled)");
+            exit(0);
+        }
         if (n >= 8 && !memcmp(buf, "FIREIME?", 8)) {
             char name[256], players[1024] = "", reply[1600];
             json_escape(device_name, name, sizeof(name));

@@ -19,6 +19,9 @@ class MainActivity : Activity() {
     private lateinit var players: TextView
     private lateinit var bleButton: Button
     private lateinit var pairButton: Button
+    private lateinit var wifiButton: Button
+    private lateinit var btButton: Button
+    @Volatile private var btPhones: List<String> = emptyList()
     private lateinit var responder: Daemon.Responder
     @Volatile private var visible = false
 
@@ -37,28 +40,41 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "I telefoni si collegano in due modi, entrambi sempre disponibili:\n" +
-                "• Wi-Fi: con il Debug ADB attivo (una volta sola, Opzioni sviluppatore). Il motore di input parte una " +
-                "volta a ogni accensione della TV; poi tutti i telefoni usano solo il Wi-Fi.\n" +
-                "• Bluetooth: associa il telefono con il pulsante qui sotto (il menu Bluetooth di Fire TV non mostra i telefoni).\n" +
-                "La tastiera MIDI arriva via Wi-Fi come dispositivo \"FireIME Wireless MIDI\"."
-            textSize = 17f
+            text = "I telefoni si collegano via Wi-Fi e/o via Bluetooth: scegli qui cosa accetta questa TV.\n" +
+                "• Wi-Fi: serve il Debug ADB attivo (una volta sola, Opzioni sviluppatore). Il motore di input parte una " +
+                "volta a ogni accensione della TV; poi i telefoni usano solo il Wi-Fi. Stick analogici e rumble.\n" +
+                "• Bluetooth: associa il telefono qui (il menu Bluetooth di Fire TV non mostra i telefoni). Niente ADB.\n" +
+                "La tastiera MIDI arriva sempre via Wi-Fi come dispositivo \"FireIME Wireless MIDI\"."
+            textSize = 16f
             setTextColor(Color.LTGRAY)
             setPadding(0, 8, 0, 16)
         })
+        val wrap = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        wifiButton = Button(this).apply {
+            isAllCaps = false
+            setOnClickListener { ServerState.setWifi(this@MainActivity, !ServerState.wifi(this@MainActivity)); render(Daemon.lastStatus) }
+        }
+        root.addView(wifiButton, wrap)
+        btButton = Button(this).apply {
+            isAllCaps = false
+            setOnClickListener { ServerState.setBt(this@MainActivity, !ServerState.bt(this@MainActivity)); render(Daemon.lastStatus) }
+        }
+        root.addView(btButton, wrap)
         pairButton = Button(this).apply {
-            text = "Associa un telefono via Bluetooth"
+            isAllCaps = false
+            text = "Associa un telefono via Bluetooth…"
             setOnClickListener { startActivity(android.content.Intent(this@MainActivity, PairActivity::class.java)) }
         }
-        root.addView(pairButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        status = TextView(this).apply { textSize = 18f; setTextColor(Color.WHITE) }
+        root.addView(pairButton, wrap)
+        status = TextView(this).apply { textSize = 18f; setTextColor(Color.WHITE); setPadding(0, 20, 0, 0) }
         root.addView(status)
         players = TextView(this).apply { textSize = 18f; setTextColor(Color.rgb(150, 230, 150)); setPadding(0, 20, 0, 20) }
         root.addView(players)
         bleButton = Button(this).apply {
+            isAllCaps = false
             setOnClickListener { BleService.setEnabled(this@MainActivity, !BleService.enabled(this@MainActivity)) }
         }
-        root.addView(bleButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(bleButton, wrap)
         root.addView(TextView(this).apply {
             text = "Il ponte BLE serve solo ai telefoni fuori dal Wi-Fi della TV. " +
                 "Normalmente non serve: lascialo spento."
@@ -67,7 +83,7 @@ class MainActivity : Activity() {
             setPadding(0, 24, 0, 0)
         })
         setContentView(ScrollView(this).apply { addView(root) })
-        pairButton.requestFocus()
+        wifiButton.requestFocus()
     }
 
     override fun onStart() {
@@ -88,6 +104,8 @@ class MainActivity : Activity() {
             val st = Daemon.query()
             handler.post { render(st); if (visible) handler.postDelayed({ poll() }, 1000) }
         }.start()
+        // Phones connected as Bluetooth controllers (answers asynchronously).
+        ServerState.connectedPhones(this) { list -> btPhones = list.map { d -> try { d.name ?: d.address } catch (_: SecurityException) { d.address } } }
     }
 
     private fun render(st: org.json.JSONObject?) {
@@ -97,21 +115,32 @@ class MainActivity : Activity() {
                 .filter { !it.isLoopbackAddress && it.hostAddress?.contains(':') == false }
                 .joinToString { it.hostAddress ?: "" }
         } catch (e: Exception) { "?" }
+        val wifiOn = ServerState.wifi(this)
+        val btOn = ServerState.bt(this)
+        wifiButton.text = if (wifiOn) "Wi-Fi: ATTIVO  (premi per disattivare)" else "Wi-Fi: disattivato  (premi per attivare)"
+        btButton.text = if (btOn) "Bluetooth: ATTIVO  (premi per disattivare)" else "Bluetooth: disattivato  (premi per attivare)"
+        pairButton.isEnabled = btOn
         val ble = BleService.ble
         status.text = buildString {
             appendLine("Nome:          ${Daemon.deviceName(this@MainActivity)}")
             appendLine("Indirizzo:      $ips")
-            appendLine("Motore input: " + if (st != null) "attivo (fireimed v${st.optInt("dv")})" else "non attivo: parte quando un telefono si collega via Wi-Fi (serve Debug ADB)")
-            append("Bluetooth:      " + (ble?.status ?: "spento"))
+            appendLine("Motore Wi-Fi:  " + when {
+                st != null -> "attivo (fireimed v${st.optInt("dv")})"
+                !wifiOn -> "spento (Wi-Fi disattivato)"
+                else -> "in attesa: parte quando un telefono si collega via Wi-Fi (serve Debug ADB)"
+            })
+            if (ble != null) append("Ponte BLE:      " + ble.status)
         }
+        val lines = mutableListOf<String>()
         val arr = st?.optJSONArray("players")
-        players.text = if (arr == null || arr.length() == 0) "Nessun telefono collegato" else
-            (0 until arr.length()).joinToString("\n") { i ->
-                val p = arr.getJSONObject(i)
-                "P${p.optInt("slot")}  ${p.optString("name")}  —  ${p.optString("via")}" +
-                    if (p.optBoolean("on")) "  ● collegato" else "  ○ inattivo"
-            }
-        bleButton.text = if (BleService.enabled(this)) "Ponte BLE per motore avanzato: ATTIVO (tocca per spegnere)"
-            else "Ponte BLE per motore avanzato: spento (tocca per attivare)"
+        if (arr != null) for (i in 0 until arr.length()) {
+            val p = arr.getJSONObject(i)
+            lines += "P${p.optInt("slot")}  ${p.optString("name")}  —  ${p.optString("via")}" +
+                if (p.optBoolean("on")) "  ● collegato" else "  ○ inattivo"
+        }
+        if (btOn) for (n in btPhones) lines += "$n  —  Bluetooth  ● collegato"
+        players.text = if (lines.isEmpty()) "Nessun telefono collegato" else lines.joinToString("\n")
+        bleButton.text = if (BleService.enabled(this)) "Ponte BLE: ATTIVO (premi per spegnere)"
+            else "Ponte BLE: spento (premi per attivare)"
     }
 }

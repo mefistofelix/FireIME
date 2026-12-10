@@ -22,7 +22,7 @@ object Proto {
     /** Discovery answered by the TV app while the daemon is not running (hid=false). */
     const val APP_DISCOVERY_PORT = 41233
     /** Minimum daemon version this client expects; older daemons get restarted. */
-    const val DAEMON_VERSION = 2
+    const val DAEMON_VERSION = 3
 
     const val DISCOVERY_QUERY = "FIREIME?"
     const val DISCOVERY_REPLY = "FIREIME!"

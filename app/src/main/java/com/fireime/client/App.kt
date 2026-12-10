@@ -122,6 +122,14 @@ object Prefs {
     var adbEngine: Boolean
         get() = p.getBoolean("adb_engine", true)
         set(v) = p.edit().putBoolean("adb_engine", v).apply()
+    /** Phone as Bluetooth controller (HID). On by default, together with Wi-Fi. */
+    var useBt: Boolean
+        get() = p.getBoolean("use_bt", true)
+        set(v) = p.edit().putBoolean("use_bt", v).apply()
+    /** When both Wi-Fi and Bluetooth are connected, send input over Bluetooth instead of Wi-Fi. */
+    var preferBt: Boolean
+        get() = p.getBoolean("prefer_bt", false)
+        set(v) = p.edit().putBoolean("prefer_bt", v).apply()
     /** Bluetooth addresses of TVs that connected to us as HID host. */
     val btHosts: Set<String> get() = p.getStringSet("bt_hosts", emptySet())!!
     fun addBtHost(addr: String) {

@@ -78,24 +78,41 @@ object BtHid {
 
     /** Registers the HID app (idempotent). Needs BLUETOOTH_CONNECT and Bluetooth on. */
     fun start() {
+        if (!Prefs.useBt) { status.value = "Bluetooth disattivato in FireIME"; return }
         if (!supported) { status.value = "Questo telefono non supporta il Bluetooth HID (serve Android 9+)"; return }
-        if (hid != null || proxyRequested || !Conn.hasBlePermission()) return
+        if (hid != null) { if (!regRequested && Build.VERSION.SDK_INT >= 28) register(); return }
+        if (proxyRequested || !Conn.hasBlePermission()) return
         val a = adapter() ?: run { status.value = "Bluetooth non disponibile"; return }
         if (!a.isEnabled) { status.value = "Bluetooth spento"; return }
         proxyRequested = a.getProfileProxy(ctx, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
                 hid = proxy as BluetoothHidDevice
-                register()
+                if (Prefs.useBt) register()
             }
 
             override fun onServiceDisconnected(profile: Int) {
-                hid = null; registered = false; proxyRequested = false; host.value = null
+                hid = null; registered = false; regRequested = false; proxyRequested = false; host.value = null
                 status.value = "Bluetooth spento"
                 onChange?.invoke()
             }
         }, BluetoothProfile.HID_DEVICE)
         if (!proxyRequested) status.value = "Bluetooth HID non supportato da questo telefono"
     }
+
+    /** Bluetooth switched off in FireIME: leave the TV and stop being a controller. */
+    fun stop() {
+        want = null
+        val p = hid
+        if (p != null && Build.VERSION.SDK_INT >= 28) {
+            try { host.value?.let { p.disconnect(it) } } catch (_: Exception) {}
+            try { p.unregisterApp() } catch (_: Exception) {}
+        }
+        regRequested = false; registered = false; host.value = null
+        status.value = "Bluetooth disattivato in FireIME"
+        onChange?.invoke()
+    }
+
+    @Volatile private var regRequested = false
 
     @RequiresApi(28)
     private fun register() {
@@ -104,6 +121,7 @@ object BtHid {
             BluetoothHidDevice.SUBCLASS1_COMBO, DESCRIPTOR,
         )
         val ok = try { hid?.registerApp(sdp, null, null, exec, callback) ?: false } catch (e: Exception) { Log.w(TAG, "registerApp: $e"); false }
+        regRequested = ok
         status.value = if (ok) "Pronto" else "Bluetooth HID occupato da un'altra app"
     }
 
@@ -114,6 +132,7 @@ object BtHid {
     private fun makeCallback() = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             this@BtHid.registered = registered
+            if (!registered) regRequested = false
             if (registered) {
                 status.value = "Pronto"
                 val d = want ?: pluggedDevice
@@ -144,6 +163,7 @@ object BtHid {
     }
 
     fun connect(d: BluetoothDevice) {
+        if (!Prefs.useBt) return
         want = d
         h.post {
             val p = hid ?: return@post
