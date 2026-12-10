@@ -150,15 +150,14 @@ class MainActivity : ComponentActivity() {
                     when {
                         btHost != null -> "Collegato come controller Bluetooth."
                         btStatus.isNotEmpty() && btStatus != "Pronto" -> btStatus
-                        else -> "Solo la prima volta. Nessuna app o impostazione sviluppatore richiesta sulla TV."
+                        else -> "Solo la prima volta. Funziona anche senza Debug ADB sulla TV."
                     },
                     color = TextDim, fontSize = 13.sp,
                 )
                 if (showPair) Text(
-                    "1. Consenti al telefono di essere visibile.\n" +
-                        "2. Sulla TV: Impostazioni → Controller e dispositivi Bluetooth → Altri dispositivi Bluetooth → " +
-                        "Aggiungi dispositivi Bluetooth.\n" +
-                        "3. Scegli «${BtHid.phoneName()}» e conferma il codice su TV e telefono.\n" +
+                    "1. Consenti al telefono di essere visibile (5 minuti).\n" +
+                        "2. Sulla TV apri l'app FireIME → «Associa un telefono via Bluetooth».\n" +
+                        "3. Sulla TV scegli «${BtHid.phoneName()}» e conferma lo stesso codice su TV e telefono.\n" +
                         "Fatto: da allora il telefono si ricollega da solo.",
                     color = Color.White, fontSize = 13.sp,
                 )

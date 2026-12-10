@@ -49,7 +49,30 @@ object BtHid {
 
     val supported get() = Build.VERSION.SDK_INT >= 28
 
-    fun init(c: Context) { ctx = c }
+    /** Called with a newly bonded device (e.g. the TV just paired us from the FireIME TV app). */
+    var onBonded: ((BluetoothDevice) -> Unit)? = null
+
+    fun init(c: Context) {
+        ctx = c
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, i: android.content.Intent) {
+                if (i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) != BluetoothDevice.BOND_BONDED) return
+                @Suppress("DEPRECATION")
+                val d: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33)
+                    i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                else i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return
+                // Remember it as a TV host so bondedTvs() lists it even if its name/class look generic.
+                if (d.bluetoothClass?.majorDeviceClass != BluetoothClass.Device.Major.AUDIO_VIDEO &&
+                    (d.name ?: "").let { !it.contains("tv", true) && !it.contains("fire", true) }) return
+                Prefs.addBtHost(d.address)
+                onBonded?.invoke(d)
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            c, r, android.content.IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+        )
+    }
 
     fun adapter(): BluetoothAdapter? = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
 

@@ -106,6 +106,8 @@ object Conn : LinkListener {
         })
         BtHid.init(app)
         BtHid.onChange = { main.post { onBtChange() } }
+        // Just paired (from the FireIME TV app): connect to that TV as controller right away.
+        BtHid.onBonded = { d -> main.post { onBtChange(); connect(btSid(d)) } }
         startBt()
         tickHandler.post(ticker)
     }
@@ -176,7 +178,7 @@ object Conn : LinkListener {
                 val l = links[sid] ?: continue
                 val s = servers.value[sid] ?: continue
                 if (!l.connected && l is UdpClientLink && !s.daemonOnline(now)) maybeStartHelper(sid)
-                if (l.connected && s.daemonOnline(now) && s.daemonVersion in 1 until Proto.DAEMON_VERSION) maybeStartHelper(sid)
+                if (l.connected && s.daemonOnline(now) && s.daemonVersion in 1 until Proto.DAEMON_VERSION) maybeStartHelper(sid, upgrade = true)
             }
             tickHandler.postDelayed(this, 250)
         }
@@ -284,7 +286,7 @@ object Conn : LinkListener {
 
     // ---------------------------------------------------------------- engine bootstrap
 
-    fun maybeStartHelper(sid: String, force: Boolean = false) {
+    fun maybeStartHelper(sid: String, force: Boolean = false, upgrade: Boolean = false) {
         val ip = servers.value[sid]?.ip ?: return
         val now = System.currentTimeMillis()
         if (!force && now - (helperAttempt[sid] ?: 0L) < 15_000) return
@@ -296,7 +298,7 @@ object Conn : LinkListener {
                 "spunta \"Consenti sempre\" e premi OK.")
         }
         Thread({
-            AdbBootstrap.launch(ctx, ip)
+            AdbBootstrap.launch(ctx, ip, restart = upgrade)
                 .onSuccess {
                     helperAttempt[sid] = System.currentTimeMillis()
                     if (links[sid]?.connected != true) helperStatus.update { it + (sid to "Motore avviato, collegamento…") }
